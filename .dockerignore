@@ -1,0 +1,7 @@
+node_modules
+dist
+data
+.git
+.env
+*.log
+啟動運動會系統.bat

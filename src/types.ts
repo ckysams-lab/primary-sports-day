@@ -1,0 +1,225 @@
+export type Sex = 'M' | 'F' | 'X';
+export type EventType = 'T' | 'F'; // T = Track 徑賽, F = Field 田賽
+export type EventRound = 'HEAT' | 'FINAL' | 'DIRECT_FINAL';
+export type ResultStatus = '' | 'OK' | 'ABS' | 'DQ' | 'DNF' | 'DNS';
+
+export interface GradeDefinition {
+  code: string; // A, B, C, D, O, X
+  label: string; // 甲組(小六), 乙組(小五), 丙組(小四), 丁組(小三)
+  classLevels: string[]; // ['P6'], ['P5'], etc.
+  birthYearStart?: number;
+  birthYearEnd?: number;
+}
+
+export interface HouseDefinition {
+  code: string;
+  name: string;
+  color: string;
+}
+
+export interface SchoolConfig {
+  schoolName: string;
+  meetTitle: string;
+  schoolYear: string;
+  heatsDate: string;
+  finalsDate: string;
+  venue: string;
+  numLanes: number;
+  laneOrder: number[]; // index 0 = 1st seed lane number, e.g. [3,4,5,6,7,2,1,8]
+  positionScores: number[]; // index 0 = 1st place points, e.g. [9,7,6,5,4,3,2,1]
+  newRecordBonus: number;
+  equalRecordBonus: number;
+  standardBonus: number;
+  participationBonus: number;
+  absentPenalty: number;
+  relayDoublePoints: boolean;
+  maxEventsPerStudent: number;
+  enforceTrackFieldRule: boolean; // 限制最多兩田一徑或兩徑一田
+  gradeMode: 'classLevel' | 'birthYear';
+  gradeDefinitions: GradeDefinition[];
+  houses: HouseDefinition[];
+  championshipMode: 'class' | 'house' | 'both';
+  onlineEntryEnabled: boolean;
+  adminPassword: string;
+}
+
+export type StudentStatus = 'ACTIVE' | 'GRADUATED' | 'LEFT';
+
+export interface ClassHistoryEntry {
+  schoolYear: string;
+  clsLvl: string;
+  className: string;
+  classNo: number;
+}
+
+export interface Student {
+  id: string;
+  permanentId?: string; // 永久學籍編號（跨六年不變，如 S2025001）
+  status?: StudentStatus; // 預設 ACTIVE；小六畢業後為 GRADUATED
+  graduationYear?: string; // 畢業學年（例：2025-2026）
+  classHistory?: ClassHistoryEntry[]; // 歷年就讀班別軌跡
+  clsLvl: string; // P1 - P6
+  className: string; // 3A, 4B, 6E
+  classNo: number;
+  cname: string;
+  ename: string;
+  sex: 'M' | 'F';
+  dob: string;
+  house: string;
+  grade: string; // A, B, C, D
+  athleteNo: string; // 運動員編號 e.g. 6A01
+  password: string;
+  webAllow: boolean;
+}
+
+export interface SportEvent {
+  code: string;
+  name: string;
+  grade: string; // A, B, C, D, O, X
+  type: EventType;
+  sex: Sex;
+  round: EventRound;
+  linkedFinalCode?: string;
+  isRelay: boolean;
+  isInvitation?: boolean;
+  setLane: boolean;
+  classScore: boolean;
+  houseScore: boolean;
+  selfScore: boolean;
+  doublePoints: boolean;
+  record: string;
+  recordHolder: string;
+  recordHouseOrClass: string;
+  recordYear: string;
+  standard: string;
+  webAllow: boolean;
+}
+
+export interface EntryRecord {
+  id: string;
+  studentId: string;
+  eventCode: string;
+  teamLabel?: string;
+}
+
+export interface ProgrammeItem {
+  id: string;
+  eventNum: number;
+  time: string;
+  day: 'HEAT_DAY' | 'FINAL_DAY';
+  eventCode: string;
+  isFinal: boolean;
+  totalHeats: number;
+  partBonus: boolean;
+  stdBonus: boolean;
+  recBonus: boolean;
+  bonusMultiplier: number;
+}
+
+export interface LaneResult {
+  id: string;
+  eventCode: string;
+  heatNum: number;
+  laneNo: number;
+  studentId?: string;
+  teamLabel?: string;
+  className: string;
+  classNo?: number;
+  cname: string;
+  ename: string;
+  athleteNo: string;
+  sex: Sex;
+  house: string;
+  grade: string;
+  attempts?: string[]; // 田賽三次試跳/試擲
+  record: string;
+  status: ResultStatus;
+  heatPos?: number;
+  finalPos?: number;
+  isNewRecord?: boolean;
+  isEqualRecord?: boolean;
+  isStandard?: boolean;
+  posScore: number;
+  recScore: number;
+  stdScore: number;
+  partScore: number;
+  absScore: number;
+  totalScore: number;
+  remarks: string;
+  locked: boolean;
+}
+
+export interface BrokenRecordLog {
+  id: string;
+  eventCode: string;
+  eventName: string;
+  grade: string;
+  sex: Sex;
+  oldRecord: string;
+  oldHolder: string;
+  newRecord: string;
+  newHolder: string;
+  className: string;
+  house: string;
+  year: string;
+  brokenAt: string;
+}
+
+export interface ServiceTeam {
+  code: string;
+  name: string;
+  classScore: boolean;
+  houseScore: boolean;
+  bonusScore: number;
+  memberIds: string[];
+}
+
+export interface HistoricalStudentResult {
+  id: string;
+  schoolYear: string;
+  meetTitle: string;
+  permanentId: string;
+  studentId: string;
+  cname: string;
+  ename: string;
+  clsLvl: string;
+  className: string;
+  grade: string;
+  sex: Sex;
+  eventCode: string;
+  eventName: string;
+  eventType: EventType;
+  isRelay: boolean;
+  record: string;
+  finalPos?: number;
+  totalScore: number;
+  isNewRecord?: boolean;
+  isStandard?: boolean;
+  remarks: string;
+}
+
+export interface YearlyArchive {
+  schoolYear: string;
+  meetTitle: string;
+  archivedAt: string;
+  totalStudents: number;
+  totalParticipants: number;
+  championClass?: string;
+  championScore?: number;
+  studentRecords: HistoricalStudentResult[];
+  brokenRecords: BrokenRecordLog[];
+}
+
+export interface SportsDatabase {
+  version: number;
+  updatedAt: string;
+  config: SchoolConfig;
+  students: Student[];
+  events: SportEvent[];
+  entries: EntryRecord[];
+  programme: ProgrammeItem[];
+  laneResults: LaneResult[];
+  brokenRecords: BrokenRecordLog[];
+  serviceTeams: ServiceTeam[];
+  archives?: YearlyArchive[]; // 歷屆運動會永久封存檔案
+}

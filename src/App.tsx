@@ -1,0 +1,391 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Cloud,
+  Flag,
+  GraduationCap,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Printer,
+  Settings,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import type { LaneResult, SportsDatabase } from './types.ts';
+import {
+  fetchAuthStatus,
+  fetchDbMeta,
+  fetchServerInfo,
+  loadDatabase,
+  loginAdmin,
+  logoutAdmin,
+  saveDatabase,
+  saveEventResultsAtomic,
+  type AuthStatus,
+  type ServerInfo,
+} from './api.ts';
+import { createDemoDatabase } from './data/demoSeed.ts';
+import { DashboardPage, type PageKey } from './pages/DashboardPage.tsx';
+import { SetupPage } from './pages/SetupPage.tsx';
+import { StudentsPage } from './pages/StudentsPage.tsx';
+import { EventsPage } from './pages/EventsPage.tsx';
+import { EntriesPage } from './pages/EntriesPage.tsx';
+import { ProgrammePage } from './pages/ProgrammePage.tsx';
+import { ResultsPage } from './pages/ResultsPage.tsx';
+import { ChampionshipsPage } from './pages/ChampionshipsPage.tsx';
+import { PortfolioPage } from './pages/PortfolioPage.tsx';
+import { PrintCenterPage } from './pages/PrintCenterPage.tsx';
+
+const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }> = [
+  { key: 'dashboard', label: '總覽主頁', icon: LayoutDashboard },
+  { key: 'setup', label: '系統設定', icon: Settings },
+  { key: 'students', label: '學生資料', icon: Users },
+  { key: 'events', label: '比賽項目', icon: Flag },
+  { key: 'entries', label: '報名系統', icon: ClipboardCheck },
+  { key: 'programme', label: '賽程編道', icon: Calendar },
+  { key: 'results', label: '成績錄入', icon: Award },
+  { key: 'championships', label: '冠軍總榜', icon: Trophy },
+  { key: 'portfolio', label: '歷年檔案／升班', icon: GraduationCap },
+  { key: 'print', label: '列印中心', icon: Printer },
+];
+
+export default function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [loginPwd, setLoginPwd] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  const [db, setDb] = useState<SportsDatabase | null>(null);
+  const [page, setPage] = useState<PageKey>('dashboard');
+  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [toast, setToast] = useState<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const lastUpdatedAtRef = useRef<string | null>(null);
+  const isSavingRef = useRef(false);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3500);
+  }, []);
+
+  const refreshServerInfo = useCallback(async () => {
+    const info = await fetchServerInfo();
+    setServerInfo(info);
+  }, []);
+
+  const bootData = useCallback(async () => {
+    const loaded = await loadDatabase();
+    if (loaded) {
+      setDb(loaded);
+      lastUpdatedAtRef.current = loaded.updatedAt || null;
+    } else {
+      const demo = createDemoDatabase();
+      setDb(demo);
+      lastUpdatedAtRef.current = demo.updatedAt;
+      await saveDatabase(demo);
+    }
+    await refreshServerInfo();
+  }, [refreshServerInfo]);
+
+  useEffect(() => {
+    (async () => {
+      const status = await fetchAuthStatus();
+      setAuth(status);
+      if (!status.authRequired || status.authenticated) {
+        await bootData();
+      }
+    })();
+  }, [bootData]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginBusy(true);
+    const res = await loginAdmin(loginPwd);
+    setLoginBusy(false);
+    if (!res.ok) {
+      setLoginError(res.error || '登入失敗');
+      return;
+    }
+    setLoginPwd('');
+    setAuth((prev) => ({
+      authRequired: prev?.authRequired ?? true,
+      authenticated: true,
+      storageMode: prev?.storageMode,
+      schoolName: prev?.schoolName,
+      meetTitle: prev?.meetTitle,
+    }));
+    await bootData();
+  };
+
+  const handleLogout = async () => {
+    await logoutAdmin();
+    setDb(null);
+    setAuth((prev) => (prev ? { ...prev, authenticated: false } : prev));
+  };
+
+  // 多機自動同步：每 4 秒檢查伺服器版本時間戳，若有其他裝置更新則自動拉取最新資料
+  useEffect(() => {
+    if (!auth || (auth.authRequired && !auth.authenticated)) return;
+    const timer = window.setInterval(async () => {
+      if (isSavingRef.current) return;
+      const meta = await fetchDbMeta();
+      if (!meta || !meta.exists || !meta.updatedAt) return;
+      if (lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      const fresh = await loadDatabase();
+      if (fresh) {
+        lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
+        setDb(fresh);
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [auth]);
+
+  const updateDb = useCallback((updater: (prev: SportsDatabase) => SportsDatabase) => {
+    setDb((prev) => {
+      if (!prev) return prev;
+      const next = { ...updater(prev), updatedAt: new Date().toISOString() };
+      lastUpdatedAtRef.current = next.updatedAt;
+      setSaveState('saving');
+      isSavingRef.current = true;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(async () => {
+        await saveDatabase(next);
+        isSavingRef.current = false;
+        setSaveState('saved');
+      }, 250);
+      return next;
+    });
+  }, []);
+
+  // 單一項目成績防撞儲存：只更新該項目 laneResults，不覆蓋其他裝置正在編輯的項目
+  const saveSingleEventResults = useCallback((eventCode: string, nextEventRows: LaneResult[]) => {
+    setDb((prev) => {
+      if (!prev) return prev;
+      const next: SportsDatabase = {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        laneResults: [
+          ...prev.laneResults.filter((r) => r.eventCode !== eventCode),
+          ...nextEventRows,
+        ],
+      };
+      lastUpdatedAtRef.current = next.updatedAt;
+      setSaveState('saving');
+      isSavingRef.current = true;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(async () => {
+        const res = await saveEventResultsAtomic(eventCode, nextEventRows);
+        if (res.ok && res.updatedAt) {
+          lastUpdatedAtRef.current = res.updatedAt;
+        } else {
+          await saveDatabase(next);
+        }
+        isSavingRef.current = false;
+        setSaveState('saved');
+      }, 200);
+      return next;
+    });
+  }, []);
+
+  if (!auth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
+        正在連線至小學陸運會管理系統...
+      </div>
+    );
+  }
+
+  if (auth.authRequired && !auth.authenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-900 via-slate-900 to-slate-950 p-4">
+        <form
+          onSubmit={handleLoginSubmit}
+          className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-8 shadow-2xl"
+        >
+          <div className="mb-6 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md">
+              <Lock className="h-7 w-7" />
+            </div>
+            <div className="mt-4 text-xs font-bold tracking-wider text-blue-700">
+              {auth.schoolName || '小學陸運會綜合管理系統'}
+            </div>
+            <h1 className="mt-1 text-2xl font-extrabold text-slate-900">老師安全登入</h1>
+            <p className="mt-1.5 text-xs text-slate-500">
+              為保護學生個人資料與比賽成績，請輸入管理員密碼進入系統
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">老師登入密碼</label>
+              <input
+                type="password"
+                autoFocus
+                required
+                placeholder="請輸入密碼"
+                value={loginPwd}
+                onChange={(e) => setLoginPwd(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            {loginError && (
+              <div className="rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+                {loginError}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+            >
+              {loginBusy ? '正在驗證...' : '登入陸運會管理系統'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  if (!db) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
+        正在載入小學陸運會管理系統...
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50 md:flex-row">
+      {/* 側邊導覽列（列印時隱藏） */}
+      <aside className="no-print w-full shrink-0 border-b border-slate-200 bg-white md:w-64 md:border-b-0 md:border-r">
+        <div className="flex h-full flex-col">
+          <div className="border-b border-slate-100 p-5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+                <Trophy className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-extrabold text-slate-900">
+                  小學陸運會系統
+                </div>
+                <div className="truncate text-[11px] text-slate-500">
+                  {db.config.schoolName}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col md:overflow-visible">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = page === item.key;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => setPage(item.key)}
+                  className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="hidden border-t border-slate-100 p-4 text-xs text-slate-500 md:block">
+            <div className="flex items-center gap-1.5 font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {saveState === 'saving' ? '正在儲存變更...' : '資料已自動儲存'}
+            </div>
+            {serverInfo?.storageMode === 'postgres' && (
+              <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-blue-600">
+                <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
+              </div>
+            )}
+            <div className="mt-1 text-[11px] text-slate-400">
+              {db.config.schoolYear} · {db.config.meetTitle}
+            </div>
+            {auth.authRequired && (
+              <button
+                onClick={handleLogout}
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                <LogOut className="h-3.5 w-3.5" /> 登出系統
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* 主內容區 */}
+      <main className="flex-1 overflow-auto p-4 md:p-8">
+        <div className="mx-auto max-w-7xl">
+          {page === 'dashboard' && (
+            <DashboardPage db={db} serverInfo={serverInfo} onNavigate={setPage} />
+          )}
+          {page === 'setup' && (
+            <SetupPage
+              db={db}
+              serverInfo={serverInfo}
+              onUpdateDb={updateDb}
+              onRefreshServerInfo={refreshServerInfo}
+              onNotify={notify}
+            />
+          )}
+          {page === 'students' && (
+            <StudentsPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
+          {page === 'events' && (
+            <EventsPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
+          {page === 'entries' && (
+            <EntriesPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
+          {page === 'programme' && (
+            <ProgrammePage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
+          {page === 'results' && (
+            <ResultsPage
+              db={db}
+              onUpdateDb={updateDb}
+              onSaveEventResults={saveSingleEventResults}
+              onNotify={notify}
+            />
+          )}
+          {page === 'championships' && <ChampionshipsPage db={db} />}
+          {page === 'portfolio' && (
+            <PortfolioPage
+              db={db}
+              onUpdateDb={updateDb}
+              onRefreshServerInfo={refreshServerInfo}
+              onNotify={notify}
+            />
+          )}
+          {page === 'print' && <PrintCenterPage db={db} />}
+        </div>
+      </main>
+
+      {/* 通知提示條 */}
+      {toast && (
+        <div className="no-print fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
