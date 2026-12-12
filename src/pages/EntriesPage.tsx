@@ -14,10 +14,19 @@ import { validateStudentEntries } from '../engine/sportsEngine.ts';
 interface EntriesPageProps {
   db: SportsDatabase;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
+  onMutateEntries: (ops: {
+    add?: EntryRecord[];
+    remove?: Array<{ studentId: string; eventCode: string }>;
+  }) => void;
   onNotify: (msg: string) => void;
 }
 
-export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNotify }) => {
+export const EntriesPage: React.FC<EntriesPageProps> = ({
+  db,
+  onUpdateDb,
+  onMutateEntries,
+  onNotify,
+}) => {
   const [tab, setTab] = useState<'matrix' | 'stats' | 'online'>('matrix');
   const activeStudents = useMemo(
     () => db.students.filter((s) => (s.status || 'ACTIVE') === 'ACTIVE'),
@@ -83,12 +92,7 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
     const hasIt = currentCodes.includes(eventCode);
 
     if (hasIt) {
-      onUpdateDb((prev) => ({
-        ...prev,
-        entries: prev.entries.filter(
-          (x) => !(x.studentId === student.id && x.eventCode === eventCode)
-        ),
-      }));
+      onMutateEntries({ remove: [{ studentId: student.id, eventCode }] });
       return;
     }
 
@@ -105,7 +109,7 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
       eventCode,
       teamLabel,
     };
-    onUpdateDb((prev) => ({ ...prev, entries: [...prev.entries, newRec] }));
+    onMutateEntries({ add: [newRec] });
   };
 
   const toggleRelayRunner = (eventCode: string, student: Student) => {
@@ -114,17 +118,10 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
       (e) => e.eventCode === eventCode && e.studentId === student.id
     );
     if (exists) {
-      onUpdateDb((prev) => ({
-        ...prev,
-        entries: prev.entries.filter(
-          (e) => !(e.eventCode === eventCode && e.studentId === student.id)
-        ),
-      }));
+      onMutateEntries({ remove: [{ studentId: student.id, eventCode }] });
     } else {
-      onUpdateDb((prev) => ({
-        ...prev,
-        entries: [
-          ...prev.entries,
+      onMutateEntries({
+        add: [
           {
             id: `ent_relay_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             studentId: student.id,
@@ -132,18 +129,13 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
             teamLabel,
           },
         ],
-      }));
+      });
     }
   };
 
   const clearClassRelay = (eventCode: string) => {
-    const clsIds = new Set(classStudents.map((s) => s.id));
-    onUpdateDb((prev) => ({
-      ...prev,
-      entries: prev.entries.filter(
-        (e) => !(e.eventCode === eventCode && clsIds.has(e.studentId))
-      ),
-    }));
+    const removeList = classStudents.map((s) => ({ studentId: s.id, eventCode }));
+    onMutateEntries({ remove: removeList });
     onNotify(`已清空 ${activeClass} 班在「${eventCode}」的接力名單`);
   };
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Calendar,
   CheckCircle2,
@@ -11,11 +12,12 @@ import {
   Lock,
   LogOut,
   Printer,
+  RefreshCw,
   Settings,
   Trophy,
   Users,
 } from 'lucide-react';
-import type { LaneResult, SportsDatabase } from './types.ts';
+import type { EntryRecord, LaneResult, SportsDatabase } from './types.ts';
 import {
   fetchAuthStatus,
   fetchDbMeta,
@@ -23,6 +25,7 @@ import {
   loadDatabase,
   loginAdmin,
   logoutAdmin,
+  mutateEntriesAtomic,
   saveDatabase,
   saveEventResultsAtomic,
   type AuthStatus,
@@ -62,11 +65,12 @@ export default function App() {
   const [db, setDb] = useState<SportsDatabase | null>(null);
   const [page, setPage] = useState<PageKey>('dashboard');
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
-  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [toast, setToast] = useState<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastUpdatedAtRef = useRef<string | null>(null);
   const isSavingRef = useRef(false);
+  const pendingRetryFnRef = useRef<(() => Promise<void>) | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -158,11 +162,18 @@ export default function App() {
       setSaveState('saving');
       isSavingRef.current = true;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(async () => {
-        await saveDatabase(next);
+      const doSave = async () => {
+        const res = await saveDatabase(next);
         isSavingRef.current = false;
-        setSaveState('saved');
-      }, 250);
+        if (res.ok) {
+          pendingRetryFnRef.current = null;
+          setSaveState('saved');
+        } else {
+          pendingRetryFnRef.current = doSave;
+          setSaveState('error');
+        }
+      };
+      saveTimerRef.current = window.setTimeout(doSave, 250);
       return next;
     });
   }, []);
@@ -183,19 +194,65 @@ export default function App() {
       setSaveState('saving');
       isSavingRef.current = true;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(async () => {
+      const doSave = async () => {
         const res = await saveEventResultsAtomic(eventCode, nextEventRows);
-        if (res.ok && res.updatedAt) {
-          lastUpdatedAtRef.current = res.updatedAt;
-        } else {
-          await saveDatabase(next);
-        }
         isSavingRef.current = false;
-        setSaveState('saved');
-      }, 200);
+        if (res.ok) {
+          if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
+          pendingRetryFnRef.current = null;
+          setSaveState('saved');
+        } else {
+          pendingRetryFnRef.current = doSave;
+          setSaveState('error');
+        }
+      };
+      saveTimerRef.current = window.setTimeout(doSave, 200);
       return next;
     });
   }, []);
+
+  // 報名系統單筆原子增刪：多位班主任同時幫不同班級報名時絕不互蓋
+  const handleMutateEntries = useCallback(
+    (ops: { add?: EntryRecord[]; remove?: Array<{ studentId: string; eventCode: string }> }) => {
+      const addList = ops.add || [];
+      const removeList = ops.remove || [];
+      const removeSet = new Set(removeList.map((r) => `${r.studentId}__${r.eventCode}`));
+
+      setDb((prev) => {
+        if (!prev) return prev;
+        const kept = prev.entries.filter(
+          (e) => !removeSet.has(`${e.studentId}__${e.eventCode}`)
+        );
+        const existingKeys = new Set(kept.map((e) => `${e.studentId}__${e.eventCode}`));
+        const toAdd = addList.filter((a) => !existingKeys.has(`${a.studentId}__${a.eventCode}`));
+        return {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          entries: [...kept, ...toAdd],
+        };
+      });
+
+      setSaveState('saving');
+      isSavingRef.current = true;
+      const doMutate = async () => {
+        const res = await mutateEntriesAtomic(ops);
+        isSavingRef.current = false;
+        if (res.ok) {
+          if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
+          if (res.entries) {
+            setDb((cur) => (cur ? { ...cur, entries: res.entries! } : cur));
+          }
+          pendingRetryFnRef.current = null;
+          setSaveState('saved');
+        } else {
+          pendingRetryFnRef.current = doMutate;
+          setSaveState('error');
+        }
+      };
+      void doMutate();
+    },
+    []
+  );
 
   if (!auth) {
     return (
@@ -307,9 +364,21 @@ export default function App() {
           </nav>
 
           <div className="hidden border-t border-slate-100 p-4 text-xs text-slate-500 md:block">
-            <div className="flex items-center gap-1.5 font-medium text-emerald-700">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {saveState === 'saving' ? '正在儲存變更...' : '資料已自動儲存'}
+            <div
+              className={`flex items-center gap-1.5 font-medium ${
+                saveState === 'error' ? 'text-red-600' : 'text-emerald-700'
+              }`}
+            >
+              {saveState === 'error' ? (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              {saveState === 'saving'
+                ? '正在同步至雲端...'
+                : saveState === 'error'
+                  ? '同步失敗，請按重試'
+                  : '資料已自動安全儲存'}
             </div>
             {serverInfo?.storageMode === 'postgres' && (
               <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-blue-600">
@@ -334,6 +403,28 @@ export default function App() {
       {/* 主內容區 */}
       <main className="flex-1 overflow-auto p-4 md:p-8">
         <div className="mx-auto max-w-7xl">
+          {saveState === 'error' && (
+            <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
+                網路連線不穩，剛才的變更尚未同步至雲端！請勿關閉頁面，待訊號恢復後按右側按鈕重試。
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSaveState('saving');
+                  if (pendingRetryFnRef.current) {
+                    void pendingRetryFnRef.current();
+                  } else if (db) {
+                    void saveDatabase(db).then((r) => setSaveState(r.ok ? 'saved' : 'error'));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> 立即重試儲存
+              </button>
+            </div>
+          )}
           {page === 'dashboard' && (
             <DashboardPage db={db} serverInfo={serverInfo} onNavigate={setPage} />
           )}
@@ -353,7 +444,12 @@ export default function App() {
             <EventsPage db={db} onUpdateDb={updateDb} onNotify={notify} />
           )}
           {page === 'entries' && (
-            <EntriesPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+            <EntriesPage
+              db={db}
+              onUpdateDb={updateDb}
+              onMutateEntries={handleMutateEntries}
+              onNotify={notify}
+            />
           )}
           {page === 'programme' && (
             <ProgrammePage db={db} onUpdateDb={updateDb} onNotify={notify} />

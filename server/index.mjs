@@ -227,6 +227,23 @@ app.patch('/api/events/:eventCode/results', requireAuth, async (req, res) => {
   }
 });
 
+// 報名系統單筆原子增刪（多位班主任同時幫不同班級報名時絕不互蓋！）
+app.patch('/api/entries/mutate', requireAuth, async (req, res) => {
+  try {
+    const { add = [], remove = [] } = req.body || {};
+    if (!Array.isArray(add) || !Array.isArray(remove)) {
+      return res.status(400).json({ ok: false, error: '無效的報名變更格式' });
+    }
+    const saved = await storage.mutateEntries({ add, remove });
+    if (!saved) {
+      return res.status(404).json({ ok: false, error: '尚未初始化資料庫' });
+    }
+    res.json({ ok: true, updatedAt: saved.updatedAt, entries: saved.entries });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/backup', requireAuth, async (_req, res) => {
   try {
     const filename = await storage.createBackup();

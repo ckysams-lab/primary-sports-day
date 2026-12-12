@@ -82,18 +82,59 @@ export async function fetchDbMeta(): Promise<{ exists: boolean; updatedAt: strin
   }
 }
 
+async function fetchWithRetry(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  retries = 3
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let i = 0; i < retries; i++) {
+    try {
+      const res = await fetch(input, init);
+      if (res.status >= 500 && i < retries - 1) {
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (i < retries - 1) {
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export async function saveEventResultsAtomic(
   eventCode: string,
   laneResults: LaneResult[]
 ): Promise<{ ok: boolean; updatedAt?: string }> {
   try {
-    const res = await fetch(`/api/events/${encodeURIComponent(eventCode)}/results`, {
+    const res = await fetchWithRetry(`/api/events/${encodeURIComponent(eventCode)}/results`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ laneResults }),
     });
     if (!res.ok) return { ok: false };
     return (await res.json()) as { ok: boolean; updatedAt?: string };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function mutateEntriesAtomic(ops: {
+  add?: EntryRecord[];
+  remove?: Array<{ studentId: string; eventCode: string }>;
+}): Promise<{ ok: boolean; updatedAt?: string; entries?: EntryRecord[] }> {
+  try {
+    const res = await fetchWithRetry('/api/entries/mutate', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ops),
+    });
+    if (!res.ok) return { ok: false };
+    return (await res.json()) as { ok: boolean; updatedAt?: string; entries?: EntryRecord[] };
   } catch {
     return { ok: false };
   }
@@ -164,14 +205,14 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
 export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; viaServer: boolean }> {
   localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
   try {
-    const res = await fetch('/api/db', {
+    const res = await fetchWithRetry('/api/db', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(db),
     });
     return { ok: res.ok, viaServer: res.ok };
   } catch {
-    return { ok: true, viaServer: false };
+    return { ok: false, viaServer: false };
   }
 }
 
