@@ -10,6 +10,7 @@ import {
   mapRowsToEvents,
   mapRowsToHouses,
   mapRowsToLaneConfig,
+  mapRowsToLaneResults,
   mapRowsToProgramme,
   mapRowsToStudents,
   parseCsvBuffer,
@@ -265,6 +266,7 @@ app.post('/api/import/caps-folder', requireAuth, upload.array('files', 150), (re
       events: [],
       entries: [],
       programme: [],
+      laneResults: [],
       houses: [],
       laneOrder: [],
       positionScores: [],
@@ -334,6 +336,29 @@ app.post('/api/import/caps-folder', requireAuth, upload.array('files', 150), (re
       summary.detectedFiles.push('prgmheat.DBF');
     }
 
+    const laneHeatFile = byBaseName.get('LANEHEAT.DBF');
+    const laneFnlFile = byBaseName.get('LANEFNL.DBF');
+    const combinedLaneRows = [];
+    if (laneHeatFile) {
+      combinedLaneRows.push(...parseDbfBuffer(laneHeatFile.buffer, 'big5').rows);
+      summary.detectedFiles.push('LANEHEAT.DBF');
+    }
+    if (laneFnlFile) {
+      const fnlRows = parseDbfBuffer(laneFnlFile.buffer, 'big5').rows;
+      if (fnlRows.length > 0) {
+        combinedLaneRows.push(...fnlRows);
+        summary.detectedFiles.push('LANEFNL.DBF');
+      }
+    }
+    if (combinedLaneRows.length > 0) {
+      summary.laneResults = mapRowsToLaneResults(
+        combinedLaneRows,
+        summary.events,
+        summary.students,
+        summary.laneOrder.length >= 4 ? summary.laneOrder : [3, 4, 5, 6, 7, 2, 1, 8]
+      );
+    }
+
     if (summary.detectedFiles.length === 0) {
       return res.status(400).json({
         ok: false,
@@ -390,6 +415,24 @@ app.post('/api/import/entries', requireAuth, upload.single('file'), (req, res) =
     res.json({ ok: true, count: parsed.length, rawEntries: parsed });
   } catch (err) {
     res.status(400).json({ ok: false, error: `解析失敗：${err.message}` });
+  }
+});
+
+// 獨立匯入 CAPS LANEHEAT.DBF / LANEFNL.DBF，100% 沿用原 PDF 分組與線道編排
+app.post('/api/import/lanes', requireAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, error: '請上傳 LANEHEAT.DBF 或 LANEFNL.DBF 檔案' });
+    const { rows } = parseDbfBuffer(req.file.buffer, 'big5');
+    const db = await storage.readDb();
+    const laneResults = mapRowsToLaneResults(
+      rows,
+      db?.events || [],
+      db?.students || [],
+      db?.config?.laneOrder?.length >= 4 ? db.config.laneOrder : [3, 4, 5, 6, 7, 2, 1, 8]
+    );
+    res.json({ ok: true, count: laneResults.length, laneResults });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: `解析線道檔失敗：${err.message}` });
   }
 });
 

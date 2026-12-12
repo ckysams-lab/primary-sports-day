@@ -60,7 +60,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({
     }
   };
 
-  const handleApplyCapsMigration = (autoGenerateHeats: boolean) => {
+  const handleApplyCapsMigration = (laneMode: 'keepOriginal' | 'autoGenerate' | 'none') => {
     if (!capsPreview) return;
     const nextConfig: SchoolConfig = {
       ...cfg,
@@ -79,11 +79,14 @@ export const SetupPage: React.FC<SetupPageProps> = ({
       const nextProgramme =
         capsPreview.programme.length > 0 ? capsPreview.programme : prev.programme;
 
-      const nextLaneResults = autoGenerateHeats
-        ? nextEvents
-            .filter((ev) => ev.round !== 'FINAL')
-            .flatMap((ev) => generateHeatsForEvent(ev, nextEntries, nextStudents, nextConfig))
-        : [];
+      const nextLaneResults =
+        laneMode === 'keepOriginal' && capsPreview.laneResults?.length > 0
+          ? capsPreview.laneResults
+          : laneMode === 'autoGenerate'
+            ? nextEvents
+                .filter((ev) => ev.round !== 'FINAL')
+                .flatMap((ev) => generateHeatsForEvent(ev, nextEntries, nextStudents, nextConfig))
+            : [];
 
       return {
         ...prev,
@@ -99,9 +102,11 @@ export const SetupPage: React.FC<SetupPageProps> = ({
     setCfg(nextConfig);
     setCapsPreview(null);
     onNotify(
-      autoGenerateHeats
-        ? '已完成舊 CAPS 資料夾一鍵遷移，並自動產生全體項目分組編道！'
-        : '已完成舊 CAPS 資料夾一鍵遷移！'
+      laneMode === 'keepOriginal'
+        ? '已完成舊 CAPS 一鍵遷移，並完整保留原 PDF 線道編排！'
+        : laneMode === 'autoGenerate'
+          ? '已完成舊 CAPS 資料夾一鍵遷移，並自動產生全體項目分組編道！'
+          : '已完成舊 CAPS 資料夾一鍵遷移！'
     );
   };
 
@@ -270,16 +275,25 @@ export const SetupPage: React.FC<SetupPageProps> = ({
               </div>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
+              {capsPreview.laneResults && capsPreview.laneResults.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleApplyCapsMigration('keepOriginal')}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  確認匯入並保留原有 CAPS 線道編排（{capsPreview.laneResults.length} 條，與原 PDF 一致）
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => handleApplyCapsMigration(true)}
+                onClick={() => handleApplyCapsMigration('autoGenerate')}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
               >
-                確認匯入並自動分組編道
+                確認匯入並重新自動編道
               </button>
               <button
                 type="button"
-                onClick={() => handleApplyCapsMigration(false)}
+                onClick={() => handleApplyCapsMigration('none')}
                 className="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
               >
                 僅匯入資料（稍後手動編道）

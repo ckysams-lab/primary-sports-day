@@ -9,8 +9,10 @@ import {
   Plus,
   Shuffle,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { ProgrammeItem, SportsDatabase } from '../types.ts';
+import { importLanesFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
   detectScheduleConflicts,
@@ -215,21 +217,54 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
     return false;
   }, [selectedEvent, selectedLanes]);
 
+  const handleImportCapsLanes = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const res = await importLanesFile(file);
+    e.target.value = '';
+    if (!res.ok || !res.laneResults) {
+      onNotify(res.error || '匯入線道檔失敗');
+      return;
+    }
+    if (
+      !window.confirm(
+        `成功讀取 ${res.count} 筆 CAPS 線道編排（與您原 PDF 場刊一致）！\n按「確定」立即套用並取代現有分組線道。`
+      )
+    ) {
+      return;
+    }
+    onUpdateDb((prev) => {
+      const nextProgramme = prev.programme.map((p) => {
+        const rows = res.laneResults!.filter((r) => r.eventCode === p.eventCode);
+        const maxHeat = rows.reduce((m, r) => Math.max(m, r.heatNum), 0);
+        return { ...p, totalHeats: maxHeat || p.totalHeats || 1 };
+      });
+      return { ...prev, laneResults: res.laneResults!, programme: nextProgramme };
+    });
+    onNotify(`已成功匯入原 CAPS 線道編排（共 ${res.count} 筆），現在場刊將與您的 PDF 100% 一致！`);
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">賽程編排與分組編道</h1>
           <p className="text-sm text-slate-500">
-            編排運動會秩序時間表、一鍵自動分組編道（自動分散同班同學）及初賽一鍵晉級決賽
+            編排運動會秩序時間表、一鍵自動分組編道，或直接匯入原 CAPS 的 <code className="rounded bg-slate-100 px-1">LANEHEAT.DBF</code> 沿用原 PDF 線道
           </p>
         </div>
-        <button
-          onClick={handleGenerateAllHeats}
-          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
-        >
-          <Shuffle className="h-4 w-4" /> 一鍵全部自動分組編道
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700">
+            <Upload className="h-4 w-4" /> 匯入 CAPS LANEHEAT.DBF（沿用原 PDF 線道）
+            <input type="file" accept=".dbf,.DBF" onChange={handleImportCapsLanes} className="hidden" />
+          </label>
+          <button
+            onClick={handleGenerateAllHeats}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+          >
+            <Shuffle className="h-4 w-4" /> 一鍵全部自動分組編道
+          </button>
+        </div>
       </div>
 
       {/* 賽程時間衝突自動偵測橫幅 */}

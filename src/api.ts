@@ -65,6 +65,7 @@ export interface CapsFolderImportSummary {
   events: SportEvent[];
   entries: EntryRecord[];
   programme: ProgrammeItem[];
+  laneResults: LaneResult[];
   houses: HouseDefinition[];
   laneOrder: number[];
   positionScores: number[];
@@ -110,6 +111,8 @@ export async function importCapsFolderFiles(
     'STUDENT.DBF',
     'ENTRY.DBF',
     'PRGMHEAT.DBF',
+    'LANEHEAT.DBF',
+    'LANEFNL.DBF',
   ]);
   const list = Array.from(files);
   // 只上傳 CAPS 核心資料檔（過濾掉 EXE/DLL/FRX 等數百個無關檔案，速度秒完成！）
@@ -217,6 +220,20 @@ export async function importEntriesFile(
     ok: boolean;
     count?: number;
     rawEntries?: Array<{ className: string; classNo: number; eventCode: string }>;
+    error?: string;
+  };
+}
+
+export async function importLanesFile(
+  file: File
+): Promise<{ ok: boolean; count?: number; laneResults?: LaneResult[]; error?: string }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/import/lanes', { method: 'POST', body: fd });
+  return (await res.json()) as {
+    ok: boolean;
+    count?: number;
+    laneResults?: LaneResult[];
     error?: string;
   };
 }

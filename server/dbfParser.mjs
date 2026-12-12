@@ -322,3 +322,149 @@ export function mapRowsToProgramme(rows) {
     })
     .filter(Boolean);
 }
+
+/**
+ * 解析 CAPS LANEHEAT.DBF / LANEFNL.DBF 完整保留原 PDF 分組與線道編排（含接力賽 4 棒歸隊）
+ */
+export function mapRowsToLaneResults(rows, events = [], students = [], laneOrder = [3, 4, 5, 6, 7, 2, 1, 8]) {
+  const eventMap = new Map(events.map((e) => [e.code, e]));
+  const stuLookup = new Map(students.map((s) => [`${s.className}_${s.classNo}`, s]));
+
+  const individualResults = [];
+  const relayGroups = new Map();
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const eventCode = String(r.EVENT_CODE || '').trim();
+    if (!eventCode) continue;
+
+    const className = String(r.CLASS || '').trim().toUpperCase();
+    const classNo = r.NO !== '' && r.NO !== undefined ? Number(r.NO) : undefined;
+    const cname = String(r.CNAME || '').trim();
+    const ename = String(r.ENAME || '').trim();
+    if (!cname && !className) continue;
+
+    const ev = eventMap.get(eventCode);
+    const isRelay = ev ? ev.isRelay : /4x1|接力|relay/i.test(eventCode);
+    const isField = ev ? ev.type === 'F' : /跳|擲|推|拋/i.test(eventCode);
+    const stu = className && classNo ? stuLookup.get(`${className}_${classNo}`) : undefined;
+    const heatNum = Number(r.HEAT_NUM) || 1;
+    const laneNo = Number(r.LANE_NO) || 1;
+
+    if (isRelay) {
+      // 在原 CAPS LANEHEAT.DBF 中，接力賽每個 HEAT_NUM 代表 1 班（內含 4 名跑手，LANE_NO 3~6）
+      const groupKey = `${eventCode}__H${heatNum}__${className}`;
+      if (!relayGroups.has(groupKey)) {
+        relayGroups.set(groupKey, {
+          eventCode,
+          heatNum,
+          className,
+          grade: String(r.GRADE || ev?.grade || '').trim().toUpperCase(),
+          sex: String(r.SEX || ev?.sex || 'X').trim().toUpperCase(),
+          house: String(r.HOUSE || stu?.house || '').trim(),
+          leadStudent: stu,
+          runners: [],
+          record: String(r.RECORD || '').trim(),
+          remarks: String(r.REMARKS || '').trim(),
+        });
+      }
+      const grp = relayGroups.get(groupKey);
+      grp.runners.push({
+        order: laneNo,
+        studentId: stu?.id,
+        cname,
+        className,
+        classNo,
+      });
+      continue;
+    }
+
+    const record = String(r.RECORD || '').trim();
+    const remarks = String(r.REMARKS || '').trim();
+    const status =
+      /ABS/i.test(remarks)
+        ? 'ABS'
+        : /DQ/i.test(remarks)
+          ? 'DQ'
+          : /DNF/i.test(remarks)
+            ? 'DNF'
+            : record
+              ? 'OK'
+              : '';
+
+    individualResults.push({
+      id: `caps_lane_${eventCode}_H${heatNum}_L${laneNo}_${i}`,
+      eventCode,
+      heatNum,
+      laneNo,
+      studentId: stu?.id,
+      className,
+      classNo,
+      cname,
+      ename,
+      athleteNo:
+        String(r.IDNO || '').trim() && String(r.IDNO).trim() !== 'NO-ID'
+          ? String(r.IDNO).trim()
+          : stu?.athleteNo || (className && classNo ? `${className}${String(classNo).padStart(2, '0')}` : ''),
+      sex: ['M', 'F', 'X'].includes(String(r.SEX || '').trim().toUpperCase())
+        ? String(r.SEX).trim().toUpperCase()
+        : stu?.sex || ev?.sex || 'X',
+      house: String(r.HOUSE || stu?.house || '').trim(),
+      grade: String(r.GRADE || stu?.grade || ev?.grade || '').trim().toUpperCase(),
+      attempts: isField ? ['', '', ''] : undefined,
+      record,
+      status,
+      heatPos: r.POSITION ? Number(r.POSITION) || undefined : undefined,
+      finalPos: r.FINALPOS ? Number(r.FINALPOS) || undefined : undefined,
+      posScore: Number(r.POS_SCORES) || 0,
+      recScore: Number(r.REC_SCORES) || 0,
+      stdScore: 0,
+      partScore: 0,
+      absScore: Number(r.ABS_SCORES) || 0,
+      totalScore: Number(r.TOT_SCORES) || 0,
+      remarks,
+      locked: Boolean(r.LOCK),
+    });
+  }
+
+  // 將接力賽各班轉為每班 1 條線道（HEAT_NUM 1 -> 線道三、2 -> 線道四、3 -> 線道五...）
+  const relayResults = [];
+  for (const grp of relayGroups.values()) {
+    const assignedLane = laneOrder[grp.heatNum - 1] ?? grp.heatNum + 2;
+    const sortedRunners = [...grp.runners]
+      .sort((a, b) => a.order - b.order)
+      .map(({ studentId, cname, className, classNo }) => ({ studentId, cname, className, classNo }));
+
+    relayResults.push({
+      id: `caps_relay_${grp.eventCode}_L${assignedLane}_${grp.className}`,
+      eventCode: grp.eventCode,
+      heatNum: 1,
+      laneNo: assignedLane,
+      studentId: grp.leadStudent?.id,
+      teamLabel: `${grp.className}班代表隊`,
+      runners: sortedRunners,
+      className: grp.className,
+      classNo: grp.leadStudent?.classNo,
+      cname: `${grp.className}班代表隊`,
+      ename: '',
+      athleteNo: '',
+      sex: ['M', 'F', 'X'].includes(grp.sex) ? grp.sex : 'X',
+      house: grp.house,
+      grade: grp.grade,
+      record: grp.record,
+      status: grp.record ? 'OK' : '',
+      posScore: 0,
+      recScore: 0,
+      stdScore: 0,
+      partScore: 0,
+      absScore: 0,
+      totalScore: 0,
+      remarks: grp.remarks,
+      locked: false,
+    });
+  }
+
+  return [...individualResults, ...relayResults].sort(
+    (a, b) => a.eventCode.localeCompare(b.eventCode) || a.heatNum - b.heatNum || a.laneNo - b.laneNo
+  );
+}
