@@ -10,6 +10,7 @@ interface PrintCenterPageProps {
 }
 
 type ReportKind =
+  | 'master_list'
   | 'booklet'
   | 'programme'
   | 'track_sheet'
@@ -19,6 +20,16 @@ type ReportKind =
   | 'absentees'
   | 'winners'
   | 'overall';
+
+const LANE_ZH = ['線道一', '線道二', '線道三', '線道四', '線道五', '線道六', '線道七', '線道八', '線道九', '線道十'];
+
+function formatSexGradeLabel(sex: string, grade: string): string {
+  const gradeMap: Record<string, string> = { A: '甲', B: '乙', C: '丙', D: '丁', O: '公開', X: '特別' };
+  const g = gradeMap[grade] || grade;
+  if (sex === 'M') return `男子${g}`;
+  if (sex === 'F') return `女子${g}`;
+  return `${g}組`;
+}
 
 const DEFAULT_BOOKLET: BookletSettings = {
   themeSlogan: '團結拼搏 ・ 超越自我 ・ 享受運動',
@@ -38,7 +49,9 @@ const DEFAULT_BOOKLET: BookletSettings = {
 };
 
 export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb, onNotify }) => {
-  const [report, setReport] = useState<ReportKind>('booklet');
+  const [report, setReport] = useState<ReportKind>('master_list');
+  const [dayBadge, setDayBadge] = useState('決賽日');
+  const [hideEmptyEvents, setHideEmptyEvents] = useState(true);
   const [filterCode, setFilterCode] = useState('ALL');
   const [filterClass, setFilterClass] = useState('ALL');
   const [showBookletEditor, setShowBookletEditor] = useState(false);
@@ -127,7 +140,8 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
 
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'booklet', label: '📘 完整運動會場刊' },
+            { id: 'master_list', label: '📘 場刊（所有項目參賽者總表）' },
+            { id: 'booklet', label: '完整場刊（含封面與流程）' },
             { id: 'programme', label: '1. 精簡賽程總表' },
             { id: 'track_sheet', label: '2. 徑賽裁判記錄紙' },
             { id: 'field_sheet', label: '3. 田賽裁判記錄紙' },
@@ -145,7 +159,7 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
               }}
               className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 report === item.id
-                  ? item.id === 'booklet'
+                  ? item.id === 'master_list'
                     ? 'bg-blue-700 text-white shadow-sm'
                     : 'bg-slate-900 text-white'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -155,6 +169,33 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
             </button>
           ))}
         </div>
+
+        {/* 所有項目參賽者總表設定列 */}
+        {report === 'master_list' && (
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-blue-200 bg-blue-50/50 p-3 text-xs">
+            <label className="flex items-center gap-2 font-semibold text-slate-700">
+              右上角標籤：
+              <input
+                value={dayBadge}
+                onChange={(e) => setDayBadge(e.target.value)}
+                placeholder="例：決賽日 / 初賽日"
+                className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+              />
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={hideEmptyEvents}
+                onChange={(e) => setHideEmptyEvents(e.target.checked)}
+                className="h-3.5 w-3.5 rounded text-blue-600"
+              />
+              隱藏尚未編道之空項目（如未跑初賽之決賽）
+            </label>
+            <span className="ml-auto text-slate-500">
+              提示：按右上角「列印 / 另存 PDF」即可印出與原 CAPS 完全相同的黑白九欄線道方格表
+            </span>
+          </div>
+        )}
 
         {/* 場刊快速開關與編輯面板 */}
         {report === 'booklet' && (
@@ -299,6 +340,186 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
 
       {/* 可列印 A4 預覽區 */}
       <div className="print-sheet mx-auto max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+        {/* 場刊：所有項目參賽者總表（完全對標原 CAPS 經典九欄黑白格線版面） */}
+        {report === 'master_list' && (
+          <div className="space-y-5 text-black">
+            {/* 頂部表頭 */}
+            <div className="relative pb-2 text-center">
+              {dayBadge.trim() && (
+                <div className="absolute right-0 top-0 border-2 border-black px-5 py-1 text-sm font-extrabold tracking-widest">
+                  {dayBadge}
+                </div>
+              )}
+              <div className="pt-2 text-base font-extrabold tracking-wide">
+                {db.config.schoolName}
+              </div>
+              <div className="mt-0.5 text-base font-extrabold">
+                {db.config.meetTitle} ({db.config.schoolYear})
+              </div>
+              <div className="mt-0.5 text-base font-extrabold">所有項目參賽者總表</div>
+            </div>
+
+            {/* 逐項輸出九欄方格表 */}
+            {sortedProgramme.map((p) => {
+              const ev = eventMap.get(p.eventCode);
+              if (!ev) return null;
+              const rows = db.laneResults
+                .filter((r) => r.eventCode === ev.code)
+                .sort((a, b) => a.heatNum - b.heatNum || a.laneNo - b.laneNo);
+
+              if (hideEmptyEvents && rows.length === 0) return null;
+
+              const numLanes = Math.min(10, Math.max(4, db.config.numLanes || 8));
+              const laneHeaders = LANE_ZH.slice(0, numLanes);
+              const roundLabel = ev.round === 'HEAT' ? '初賽' : '決賽';
+              const typeLabel = ev.type === 'F' ? '田項' : '徑項';
+              const sexGradeLabel = formatSexGradeLabel(ev.sex, ev.grade);
+
+              // 田賽：每 8 人（或 numLanes 人）一列，組別標示 1-8, 9-16, 17-24...
+              const fieldChunks: Array<{ label: string; cells: Array<(typeof rows)[number] | null> }> = [];
+              if (ev.type === 'F') {
+                for (let i = 0; i < rows.length; i += numLanes) {
+                  const slice = rows.slice(i, i + numLanes);
+                  const cells: Array<(typeof rows)[number] | null> = Array.from(
+                    { length: numLanes },
+                    (_, idx) => slice[idx] || null
+                  );
+                  fieldChunks.push({
+                    label: `${i + 1}-${i + numLanes}`,
+                    cells,
+                  });
+                }
+              }
+
+              // 徑賽：按組別 (heatNum) 分列，每個學生精準放回對應的線道欄位 (laneNo - 1)
+              const trackHeats: Array<{ heatNum: number; cells: Array<(typeof rows)[number] | null> }> = [];
+              if (ev.type === 'T') {
+                const map = new Map<number, typeof rows>();
+                rows.forEach((r) => {
+                  if (!map.has(r.heatNum)) map.set(r.heatNum, []);
+                  map.get(r.heatNum)!.push(r);
+                });
+                for (const [hNum, hRows] of [...map.entries()].sort((a, b) => a[0] - b[0])) {
+                  const cells: Array<(typeof rows)[number] | null> = Array.from(
+                    { length: numLanes },
+                    () => null
+                  );
+                  for (const r of hRows) {
+                    const idx = r.laneNo - 1;
+                    if (idx >= 0 && idx < numLanes && !cells[idx]) {
+                      cells[idx] = r;
+                    } else {
+                      const emptyIdx = cells.findIndex((c) => c === null);
+                      if (emptyIdx !== -1) cells[emptyIdx] = r;
+                    }
+                  }
+                  trackHeats.push({ heatNum: hNum, cells });
+                }
+              }
+
+              const renderCell = (r: (typeof rows)[number] | null) => {
+                if (!r) return null;
+                const clsText = r.classNo ? `${r.className}(${r.classNo})` : r.className;
+                return (
+                  <div className="leading-tight">
+                    <div className="font-medium text-black">{r.cname}</div>
+                    {clsText && <div className="text-[10px] text-slate-700">{clsText}</div>}
+                  </div>
+                );
+              };
+
+              return (
+                <div key={p.id} className="avoid-break space-y-1.5">
+                  {/* 項目列（對標原 CAPS 樣式） */}
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <div className="flex items-center gap-3">
+                      <span className="border-2 border-black px-3 py-0.5 font-extrabold">
+                        項目 ({p.eventNum})
+                      </span>
+                      <span className="font-mono">時間 :{p.time}</span>
+                    </div>
+                    <div className="flex-1 text-center text-sm font-extrabold">
+                      {ev.name.replace(/\(初賽\)|\(決賽\)|\(初\)|\(決\)/g, '')}
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <span>{typeLabel}</span>
+                      <span>{sexGradeLabel}</span>
+                      <span className="border-2 border-black px-3 py-0.5 font-extrabold">
+                        {roundLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 九欄線道總表 */}
+                  <table className="w-full table-fixed border-collapse border-2 border-black text-[11px]">
+                    <thead>
+                      <tr className="border-b-2 border-black bg-white">
+                        <th className="w-12 border border-black px-1 py-1 text-center font-extrabold">
+                          組別
+                        </th>
+                        {laneHeaders.map((lh) => (
+                          <th
+                            key={lh}
+                            className="border border-black px-1 py-1 text-center font-extrabold"
+                          >
+                            {lh}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ev.type === 'F' &&
+                        fieldChunks.map((chunk) => (
+                          <tr key={chunk.label}>
+                            <td className="border border-black px-1 py-1 text-center font-bold">
+                              {chunk.label}
+                            </td>
+                            {chunk.cells.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="border border-black px-1.5 py-1 align-top"
+                              >
+                                {renderCell(cell)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+
+                      {ev.type === 'T' &&
+                        trackHeats.map((heat) => (
+                          <tr key={heat.heatNum}>
+                            <td className="border border-black px-1 py-1 text-center font-bold">
+                              {heat.heatNum}
+                            </td>
+                            {heat.cells.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="border border-black px-1.5 py-1 align-top"
+                              >
+                                {renderCell(cell)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+
+                      {rows.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={numLanes + 1}
+                            className="border border-black px-2 py-2 text-center text-slate-500"
+                          >
+                            （尚未編排參賽名單）
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* 0. 完整運動會場刊 (對標 CAPS PROGRAMMEA4 + MASTERLANETRACK + RECORDS) */}
         {report === 'booklet' && (
           <div className="space-y-10">
