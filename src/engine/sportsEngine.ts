@@ -213,13 +213,15 @@ export function generateHeatsForEvent(
     for (const entry of eventEntries) {
       const stu = studentMap.get(entry.studentId);
       if (!stu && !entry.teamLabel) continue;
-      const cls = stu?.className || entry.teamLabel || 'TEAM';
-      const teamKey = entry.teamLabel || cls;
+      // 非邀請賽之班際接力一律以「班別」作為唯一分組鍵，確保同班全部跑手合併於同一線道
+      const cls = stu?.className || '';
+      const teamKey = !event.isInvitation && cls ? cls : entry.teamLabel || cls || 'TEAM';
+      const displayLabel = cls ? `${cls}班代表隊` : entry.teamLabel || '代表隊';
       if (!byTeam.has(teamKey)) {
         byTeam.set(teamKey, {
           teamKey,
-          className: stu?.className || entry.teamLabel || '',
-          teamLabel: entry.teamLabel || `${cls}班代表隊`,
+          className: cls || entry.teamLabel || '',
+          teamLabel: displayLabel,
           leadStudent: stu,
           runners: [],
         });

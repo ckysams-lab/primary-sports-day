@@ -108,31 +108,43 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
     onUpdateDb((prev) => ({ ...prev, entries: [...prev.entries, newRec] }));
   };
 
-  const toggleClassRelay = (eventCode: string) => {
-    const rep = classStudents[0];
-    if (!rep) return;
+  const toggleRelayRunner = (eventCode: string, student: Student) => {
     const teamLabel = `${activeClass}班代表隊`;
     const exists = db.entries.some(
-      (e) => e.eventCode === eventCode && (e.teamLabel === teamLabel || e.studentId === rep.id)
+      (e) => e.eventCode === eventCode && e.studentId === student.id
     );
     if (exists) {
       onUpdateDb((prev) => ({
         ...prev,
         entries: prev.entries.filter(
-          (e) => !(e.eventCode === eventCode && (e.teamLabel === teamLabel || e.studentId === rep.id))
+          (e) => !(e.eventCode === eventCode && e.studentId === student.id)
         ),
       }));
-      onNotify(`已取消 ${activeClass} 班參加「${eventCode}」`);
     } else {
       onUpdateDb((prev) => ({
         ...prev,
         entries: [
           ...prev.entries,
-          { id: `ent_relay_${Date.now()}`, studentId: rep.id, eventCode, teamLabel },
+          {
+            id: `ent_relay_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            studentId: student.id,
+            eventCode,
+            teamLabel,
+          },
         ],
       }));
-      onNotify(`已為 ${activeClass} 班報名「${eventCode}」`);
     }
+  };
+
+  const clearClassRelay = (eventCode: string) => {
+    const clsIds = new Set(classStudents.map((s) => s.id));
+    onUpdateDb((prev) => ({
+      ...prev,
+      entries: prev.entries.filter(
+        (e) => !(e.eventCode === eventCode && clsIds.has(e.studentId))
+      ),
+    }));
+    onNotify(`已清空 ${activeClass} 班在「${eventCode}」的接力名單`);
   };
 
   const handleImportEntriesDbf = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -258,29 +270,108 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({ db, onUpdateDb, onNoti
             </span>
           </div>
 
-          {/* 班際接力快速報名 */}
+          {/* 班際接力跑手選擇器（可直接選 4 名正選＋後備，自動歸為同一線道） */}
           {relayEvents.length > 0 && activeClass && (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
-              <div className="mb-2 text-sm font-bold text-amber-900">{activeClass} 班接力隊報名</div>
-              <div className="flex flex-wrap gap-2">
+            <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-bold text-amber-950">
+                  {activeClass} 班接力隊跑手報名（同班跑手會自動歸入同一條線道）
+                </div>
+                <span className="text-xs text-amber-800">
+                  一般 4×100m 接力建議每班選擇 4 位跑手（點選學生姓名即可加入／移除）
+                </span>
+              </div>
+              <div className="space-y-3">
                 {relayEvents.map((ev) => {
-                  const teamLabel = `${activeClass}班代表隊`;
-                  const joined = db.entries.some(
-                    (e) => e.eventCode === ev.code && e.teamLabel === teamLabel
-                  );
+                  const clsIds = new Set(classStudents.map((s) => s.id));
+                  const selectedRunners = db.entries
+                    .filter((e) => e.eventCode === ev.code && clsIds.has(e.studentId))
+                    .map((e) => classStudents.find((s) => s.id === e.studentId))
+                    .filter((s): s is Student => Boolean(s))
+                    .sort((a, b) => a.classNo - b.classNo);
+                  const selectedIdSet = new Set(selectedRunners.map((s) => s.id));
+
                   return (
-                    <button
+                    <div
                       key={ev.code}
-                      onClick={() => toggleClassRelay(ev.code)}
-                      className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition ${
-                        joined
-                          ? 'border-amber-500 bg-amber-500 text-white'
-                          : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
-                      }`}
+                      className="rounded-xl border border-amber-200 bg-white p-3.5 shadow-xs"
                     >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {ev.name} ({joined ? '已報名' : '點擊報名'})
-                    </button>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2
+                            className={`h-4 w-4 ${
+                              selectedRunners.length >= 4
+                                ? 'text-emerald-600'
+                                : selectedRunners.length > 0
+                                  ? 'text-amber-500'
+                                  : 'text-slate-300'
+                            }`}
+                          />
+                          <span className="text-sm font-bold text-slate-900">{ev.name}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              selectedRunners.length === 4
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : selectedRunners.length > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            已選 {selectedRunners.length} / 4 人
+                          </span>
+                        </div>
+                        {selectedRunners.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => clearClassRelay(ev.code)}
+                            className="text-xs font-medium text-red-600 hover:underline"
+                          >
+                            清空此班名單
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 已選跑手清單 */}
+                      {selectedRunners.length > 0 && (
+                        <div className="mb-2.5 flex flex-wrap gap-1.5">
+                          {selectedRunners.map((stu, idx) => (
+                            <button
+                              key={stu.id}
+                              type="button"
+                              onClick={() => toggleRelayRunner(ev.code, stu)}
+                              title="點擊移除此跑手"
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                            >
+                              <span>
+                                第{idx + 1}棒：{stu.cname} ({stu.classNo})
+                              </span>
+                              <span className="ml-0.5 text-amber-100">×</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 下拉快速加入跑手 */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const stu = classStudents.find((s) => s.id === e.target.value);
+                            if (stu) toggleRelayRunner(ev.code, stu);
+                          }}
+                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-amber-500 focus:bg-white focus:outline-none"
+                        >
+                          <option value="">＋ 從 {activeClass} 班加入接力跑手...</option>
+                          {classStudents
+                            .filter((s) => !selectedIdSet.has(s.id))
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.classNo}號 {s.cname} ({s.sex === 'M' ? '男' : '女'})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

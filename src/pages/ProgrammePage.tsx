@@ -175,6 +175,46 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
     }));
   };
 
+  // 接力賽專屬：隨機抽籤重新分配線道（保持居中優先線道如 3~7 道，隨機分配給各班）
+  const handleRandomDrawRelayLanes = (code: string) => {
+    const rows = db.laneResults.filter((r) => r.eventCode === code);
+    if (rows.length <= 1) return;
+    const lanes = Math.max(2, db.config.numLanes || 8);
+    const laneOrder =
+      db.config.laneOrder && db.config.laneOrder.length >= lanes
+        ? db.config.laneOrder.slice(0, lanes)
+        : [3, 4, 5, 6, 7, 2, 1, 8];
+    const targetLanes = laneOrder.slice(0, rows.length);
+    // Fisher-Yates 洗牌
+    const shuffled = [...targetLanes];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const updated = rows
+      .map((r, idx) => ({ ...r, heatNum: 1, laneNo: shuffled[idx] ?? idx + 1 }))
+      .sort((a, b) => a.laneNo - b.laneNo);
+    onUpdateDb((prev) => ({
+      ...prev,
+      laneResults: [...prev.laneResults.filter((r) => r.eventCode !== code), ...updated],
+    }));
+    onNotify('已完成接力賽隨機抽籤編配跑道！');
+  };
+
+  const LANE_NAMES = ['線道一', '線道二', '線道三', '線道四', '線道五', '線道六', '線道七', '線道八', '線道九', '線道十'];
+
+  // 偵測舊資料是否仍有「同班接力被拆成多條線道」的情況
+  const hasSplitRelayLanes = useMemo(() => {
+    if (!selectedEvent?.isRelay || selectedEvent.isInvitation) return false;
+    const seen = new Set<string>();
+    for (const r of selectedLanes) {
+      if (!r.className) continue;
+      if (seen.has(r.className)) return true;
+      seen.add(r.className);
+    }
+    return false;
+  }, [selectedEvent, selectedLanes]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -415,7 +455,16 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                       onClick={() => handleGenerateSingleEvent(selectedEvent.code)}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
                     >
-                      <Layers className="h-4 w-4" /> 重新編組編道
+                      <Layers className="h-4 w-4" />
+                      {selectedEvent.isRelay ? '按班別歸隊並居中排道' : '重新編組編道'}
+                    </button>
+                  )}
+                  {selectedEvent.isRelay && selectedLanes.length > 1 && (
+                    <button
+                      onClick={() => handleRandomDrawRelayLanes(selectedEvent.code)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      <Shuffle className="h-4 w-4" /> 隨機抽籤線道
                     </button>
                   )}
                   {selectedEvent.round === 'HEAT' && selectedEvent.linkedFinalCode && (
@@ -428,6 +477,20 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                   )}
                 </div>
               </div>
+
+              {hasSplitRelayLanes && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+                  <span>
+                    偵測到此接力賽仍為舊版分散線道格式（同班跑手分散在多條線道），按右側按鈕即可一鍵合併為「每班 1 線道＋4 名隊員」！
+                  </span>
+                  <button
+                    onClick={() => handleGenerateSingleEvent(selectedEvent.code)}
+                    className="rounded-lg bg-amber-600 px-3 py-1 font-bold text-white hover:bg-amber-700"
+                  >
+                    一鍵合併修正
+                  </button>
+                </div>
+              )}
 
               {groupedByHeat.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 py-14 text-center text-sm text-slate-400">
@@ -448,44 +511,89 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 text-slate-500">
                           <tr>
-                            <th className="px-3 py-2 w-20">組別</th>
-                            <th className="px-3 py-2 w-24">
+                            {!selectedEvent.isRelay && <th className="w-20 px-3 py-2">組別</th>}
+                            <th className="w-28 px-3 py-2">
                               {selectedEvent.type === 'F' ? '出場序' : '線道'}
                             </th>
-                            <th className="px-3 py-2">編號</th>
+                            {!selectedEvent.isRelay && <th className="px-3 py-2">編號</th>}
                             <th className="px-3 py-2">班別</th>
-                            <th className="px-3 py-2">姓名 / 隊伍</th>
+                            <th className="px-3 py-2">
+                              {selectedEvent.isRelay ? '代表隊與接力跑手名單' : '姓名 / 隊伍'}
+                            </th>
                             <th className="px-3 py-2">備註 / 成績</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {rows.map((r) => (
                             <tr key={r.id} className="hover:bg-slate-50">
+                              {!selectedEvent.isRelay && (
+                                <td className="px-3 py-1.5">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={r.heatNum}
+                                    onChange={(e) =>
+                                      updateLaneField(r.id, { heatNum: Number(e.target.value) || 1 })
+                                    }
+                                    className="w-12 rounded border border-slate-200 px-1.5 py-0.5 text-center"
+                                  />
+                                </td>
+                              )}
                               <td className="px-3 py-1.5">
-                                <input
-                                  type="number"
-                                  min={1}
-                                  value={r.heatNum}
-                                  onChange={(e) =>
-                                    updateLaneField(r.id, { heatNum: Number(e.target.value) || 1 })
-                                  }
-                                  className="w-12 rounded border border-slate-200 px-1.5 py-0.5 text-center"
-                                />
+                                {selectedEvent.isRelay ? (
+                                  <select
+                                    value={r.laneNo}
+                                    onChange={(e) =>
+                                      updateLaneField(r.id, { laneNo: Number(e.target.value) || 1 })
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-bold text-blue-700"
+                                  >
+                                    {Array.from(
+                                      { length: Math.max(8, db.config.numLanes || 8) },
+                                      (_, i) => (
+                                        <option key={i + 1} value={i + 1}>
+                                          {LANE_NAMES[i] || `線道 ${i + 1}`}
+                                        </option>
+                                      )
+                                    )}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={r.laneNo}
+                                    onChange={(e) =>
+                                      updateLaneField(r.id, { laneNo: Number(e.target.value) || 1 })
+                                    }
+                                    className="w-14 rounded border border-slate-200 px-1.5 py-0.5 text-center font-bold text-blue-700"
+                                  />
+                                )}
                               </td>
-                              <td className="px-3 py-1.5">
-                                <input
-                                  type="number"
-                                  min={1}
-                                  value={r.laneNo}
-                                  onChange={(e) =>
-                                    updateLaneField(r.id, { laneNo: Number(e.target.value) || 1 })
-                                  }
-                                  className="w-14 rounded border border-slate-200 px-1.5 py-0.5 text-center font-bold text-blue-700"
-                                />
+                              {!selectedEvent.isRelay && (
+                                <td className="px-3 py-1.5 font-mono text-slate-500">
+                                  {r.athleteNo || '—'}
+                                </td>
+                              )}
+                              <td className="px-3 py-1.5 font-semibold text-slate-700">
+                                {r.className}
                               </td>
-                              <td className="px-3 py-1.5 font-mono text-slate-500">{r.athleteNo || '—'}</td>
-                              <td className="px-3 py-1.5 font-semibold text-slate-700">{r.className}</td>
-                              <td className="px-3 py-1.5 font-medium text-slate-900">{r.cname}</td>
+                              <td className="px-3 py-1.5 font-medium text-slate-900">
+                                {selectedEvent.isRelay && r.runners && r.runners.length > 0 ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {r.runners.map((rn, i) => (
+                                      <span
+                                        key={`${rn.studentId || rn.cname}_${i}`}
+                                        className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-900"
+                                      >
+                                        {rn.cname}
+                                        {rn.classNo ? `(${rn.classNo})` : ''}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  r.cname
+                                )}
+                              </td>
                               <td className="px-3 py-1.5 text-slate-500">
                                 {r.record ? `${r.record} (#${r.finalPos || '-'})` : r.remarks || '—'}
                               </td>
