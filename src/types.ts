@@ -17,6 +17,20 @@ export interface HouseDefinition {
   color: string;
 }
 
+export interface BookletSettings {
+  themeSlogan: string; // 場刊主題口號（例：團結拼搏・超越自我）
+  ceremonySchedule: string; // 開幕禮／閉幕禮／頒獎典禮流程
+  officialsText: string; // 大會工作人員名單
+  rulesText: string; // 比賽規則與注意事項
+  includeCover: boolean;
+  includeOfficials: boolean;
+  includeSchedule: boolean;
+  includeStartLists: boolean;
+  includeRecords: boolean;
+  showAthleteNo: boolean; // 對標 CAPS PROGRAMMEA4 vs PROGRAMMEA4_NOID
+  compactTwoColumn: boolean; // 省紙雙欄排版
+}
+
 export interface SchoolConfig {
   schoolName: string;
   meetTitle: string;
@@ -41,6 +55,7 @@ export interface SchoolConfig {
   championshipMode: 'class' | 'house' | 'both';
   onlineEntryEnabled: boolean;
   adminPassword: string;
+  booklet?: BookletSettings;
 }
 
 export type StudentStatus = 'ACTIVE' | 'GRADUATED' | 'LEFT';

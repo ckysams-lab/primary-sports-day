@@ -50,7 +50,7 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }>
   { key: 'results', label: '成績錄入', icon: Award },
   { key: 'championships', label: '冠軍總榜', icon: Trophy },
   { key: 'portfolio', label: '歷年檔案／升班', icon: GraduationCap },
-  { key: 'print', label: '列印中心', icon: Printer },
+  { key: 'print', label: '場刊／列印中心', icon: Printer },
 ];
 
 export default function App() {
@@ -375,7 +375,9 @@ export default function App() {
               onNotify={notify}
             />
           )}
-          {page === 'print' && <PrintCenterPage db={db} />}
+          {page === 'print' && (
+            <PrintCenterPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
         </div>
       </main>
 

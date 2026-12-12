@@ -126,7 +126,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ db, serverInfo, on
               onClick={() => onNavigate('print')}
               className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur hover:bg-white/25"
             >
-              <Printer className="h-4 w-4" /> 列印秩序冊與裁判紙
+              <Printer className="h-4 w-4" /> 製作場刊與列印裁判紙
             </button>
           </div>
         </div>
