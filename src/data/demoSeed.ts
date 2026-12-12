@@ -178,7 +178,7 @@ export function createDemoDatabase(): SportsDatabase {
     if (s.classNo % 2 === 0 && s.classNo <= 6) addEntry(s.id, throwCode);
   }
 
-  // 為四年級至六年級各班加上 4x100m 接力隊
+  // 為四年級至六年級各班加上 4x100m 接力隊（每班 4 名跑手，方便場刊直接呈現 4 棒名單）
   for (const [num, code] of [
     [4, '四4x1'],
     [5, '五4x1'],
@@ -186,8 +186,10 @@ export function createDemoDatabase(): SportsDatabase {
   ] as const) {
     for (const sec of sections) {
       const cls = `${num}${sec}`;
-      const rep = students.find((s) => s.className === cls && s.classNo === 1);
-      if (rep) addEntry(rep.id, code, `${cls}班代表隊`);
+      const runners = students.filter((s) => s.className === cls).slice(0, 4);
+      for (const r of runners) {
+        addEntry(r.id, code, `${cls}班代表隊`);
+      }
     }
   }
 

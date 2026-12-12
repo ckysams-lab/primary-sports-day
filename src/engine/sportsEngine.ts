@@ -197,6 +197,91 @@ export function generateHeatsForEvent(
 
   if (eventEntries.length === 0) return [];
 
+  // 接力賽專屬編道：同班隊員歸併為同一隊（1 班佔 1 線道，依 SYSLANE 順序排入線道三、四、五、六、七...）
+  if (event.isRelay) {
+    const byTeam = new Map<
+      string,
+      {
+        teamKey: string;
+        className: string;
+        teamLabel: string;
+        leadStudent?: Student;
+        runners: Array<{ studentId?: string; cname: string; className: string; classNo?: number }>;
+      }
+    >();
+
+    for (const entry of eventEntries) {
+      const stu = studentMap.get(entry.studentId);
+      if (!stu && !entry.teamLabel) continue;
+      const cls = stu?.className || entry.teamLabel || 'TEAM';
+      const teamKey = entry.teamLabel || cls;
+      if (!byTeam.has(teamKey)) {
+        byTeam.set(teamKey, {
+          teamKey,
+          className: stu?.className || entry.teamLabel || '',
+          teamLabel: entry.teamLabel || `${cls}班代表隊`,
+          leadStudent: stu,
+          runners: [],
+        });
+      }
+      if (stu) {
+        const team = byTeam.get(teamKey)!;
+        if (!team.runners.some((r) => r.studentId === stu.id)) {
+          team.runners.push({
+            studentId: stu.id,
+            cname: stu.cname,
+            className: stu.className,
+            classNo: stu.classNo,
+          });
+        }
+      }
+    }
+
+    const teams = [...byTeam.values()].sort((a, b) => a.className.localeCompare(b.className));
+    const lanes = Math.max(2, config.numLanes || 8);
+    const laneOrder =
+      config.laneOrder && config.laneOrder.length >= lanes
+        ? config.laneOrder.slice(0, lanes)
+        : [3, 4, 5, 6, 7, 2, 1, 8];
+
+    const results: LaneResult[] = [];
+    for (let i = 0; i < teams.length; i++) {
+      const heatNum = Math.floor(i / lanes) + 1;
+      const posInHeat = i % lanes;
+      const laneNo = laneOrder[posInHeat] ?? posInHeat + 1;
+      const t = teams[i];
+      const sortedRunners = [...t.runners].sort((a, b) => (a.classNo || 0) - (b.classNo || 0));
+      results.push({
+        id: `${event.code}_H${heatNum}_L${laneNo}_${t.className || i}`,
+        eventCode: event.code,
+        heatNum,
+        laneNo,
+        studentId: t.leadStudent?.id,
+        teamLabel: t.teamLabel,
+        runners: sortedRunners,
+        className: t.className,
+        classNo: t.leadStudent?.classNo,
+        cname: t.teamLabel,
+        ename: '',
+        athleteNo: '',
+        sex: event.sex,
+        house: t.leadStudent?.house || '',
+        grade: t.leadStudent?.grade || event.grade,
+        record: '',
+        status: '',
+        posScore: 0,
+        recScore: 0,
+        stdScore: 0,
+        partScore: 0,
+        absScore: 0,
+        totalScore: 0,
+        remarks: '',
+        locked: false,
+      });
+    }
+    return results.sort((a, b) => a.heatNum - b.heatNum || a.laneNo - b.laneNo);
+  }
+
   // 取得每位參賽者資料
   const participants = eventEntries
     .map((entry) => {

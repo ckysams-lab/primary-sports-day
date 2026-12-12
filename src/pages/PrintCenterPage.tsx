@@ -340,23 +340,23 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
 
       {/* 可列印 A4 預覽區 */}
       <div className="print-sheet mx-auto max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        {/* 場刊：所有項目參賽者總表（完全對標原 CAPS 經典九欄黑白格線版面） */}
+        {/* 場刊：所有項目參賽者總表（100% 還原原始 CAPS PDF 九欄黑白印刷版面） */}
         {report === 'master_list' && (
-          <div className="space-y-5 text-black">
-            {/* 頂部表頭 */}
+          <div className="space-y-4 text-black">
+            {/* 頂部表頭（僅首頁頂端出現，對標原 PDF 第 1 頁） */}
             <div className="relative pb-2 text-center">
               {dayBadge.trim() && (
-                <div className="absolute right-0 top-0 border-2 border-black px-5 py-1 text-sm font-extrabold tracking-widest">
+                <div className="absolute right-0 top-0 border-[2px] border-black px-8 py-1 text-[14px] font-extrabold tracking-widest">
                   {dayBadge}
                 </div>
               )}
-              <div className="pt-2 text-base font-extrabold tracking-wide">
+              <div className="pt-7 text-[15px] font-extrabold tracking-wide">
                 {db.config.schoolName}
               </div>
-              <div className="mt-0.5 text-base font-extrabold">
+              <div className="mt-0.5 text-[15px] font-extrabold">
                 {db.config.meetTitle} ({db.config.schoolYear})
               </div>
-              <div className="mt-0.5 text-base font-extrabold">所有項目參賽者總表</div>
+              <div className="mt-0.5 text-[15px] font-extrabold">所有項目參賽者總表</div>
             </div>
 
             {/* 逐項輸出九欄方格表 */}
@@ -391,9 +391,9 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
                 }
               }
 
-              // 徑賽：按組別 (heatNum) 分列，每個學生精準放回對應的線道欄位 (laneNo - 1)
+              // 徑賽（非接力）：按組別 (heatNum) 分列，每個學生精準放回對應的線道欄位 (laneNo - 1)
               const trackHeats: Array<{ heatNum: number; cells: Array<(typeof rows)[number] | null> }> = [];
-              if (ev.type === 'T') {
+              if (ev.type === 'T' && !ev.isRelay) {
                 const map = new Map<number, typeof rows>();
                 rows.forEach((r) => {
                   if (!map.has(r.heatNum)) map.set(r.heatNum, []);
@@ -417,103 +417,158 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
                 }
               }
 
-              const renderCell = (r: (typeof rows)[number] | null) => {
-                if (!r) return null;
-                const clsText = r.classNo ? `${r.className}(${r.classNo})` : r.className;
+              const renderPersonCell = (
+                cname: string,
+                className: string,
+                classNo?: number
+              ) => {
+                const clsText = classNo ? `${className}(${classNo})` : className;
                 return (
-                  <div className="leading-tight">
-                    <div className="font-medium text-black">{r.cname}</div>
-                    {clsText && <div className="text-[10px] text-slate-700">{clsText}</div>}
+                  <div
+                    className="leading-[1.22]"
+                    style={{ fontFamily: '"PMingLiU", "MingLiU", "Noto Serif TC", serif' }}
+                  >
+                    <div className="text-[11.5px] text-black">{cname}</div>
+                    {clsText && <div className="text-[10.5px] text-black">{clsText}</div>}
                   </div>
                 );
               };
 
               return (
-                <div key={p.id} className="avoid-break space-y-1.5">
-                  {/* 項目列（對標原 CAPS 樣式） */}
-                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                    <div className="flex items-center gap-3">
-                      <span className="border-2 border-black px-3 py-0.5 font-extrabold">
+                <div key={p.id} className="avoid-break space-y-1.5 pt-1">
+                  {/* 項目標題列（完全對標原 PDF 樣式） */}
+                  <div className="flex items-center justify-between gap-2 text-[12px] font-bold">
+                    <div className="flex items-center gap-4">
+                      <span className="inline-block min-w-[82px] border-[2px] border-black px-2 py-0.5 text-center font-extrabold">
                         項目 ({p.eventNum})
                       </span>
-                      <span className="font-mono">時間 :{p.time}</span>
+                      <span className="font-bold">時間 :{p.time}</span>
                     </div>
-                    <div className="flex-1 text-center text-sm font-extrabold">
+                    <div className="flex-1 text-center text-[13px] font-extrabold">
                       {ev.name.replace(/\(初賽\)|\(決賽\)|\(初\)|\(決\)/g, '')}
                     </div>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-5">
                       <span>{typeLabel}</span>
                       <span>{sexGradeLabel}</span>
-                      <span className="border-2 border-black px-3 py-0.5 font-extrabold">
+                      <span className="inline-block min-w-[60px] border-[2px] border-black px-2 py-0.5 text-center font-extrabold">
                         {roundLabel}
                       </span>
                     </div>
                   </div>
 
-                  {/* 九欄線道總表 */}
-                  <table className="w-full table-fixed border-collapse border-2 border-black text-[11px]">
-                    <thead>
-                      <tr className="border-b-2 border-black bg-white">
-                        <th className="w-12 border border-black px-1 py-1 text-center font-extrabold">
-                          組別
-                        </th>
-                        {laneHeaders.map((lh) => (
-                          <th
-                            key={lh}
-                            className="border border-black px-1 py-1 text-center font-extrabold"
-                          >
-                            {lh}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ev.type === 'F' &&
-                        fieldChunks.map((chunk) => (
-                          <tr key={chunk.label}>
-                            <td className="border border-black px-1 py-1 text-center font-bold">
-                              {chunk.label}
-                            </td>
-                            {chunk.cells.map((cell, cIdx) => (
-                              <td
-                                key={cIdx}
-                                className="border border-black px-1.5 py-1 align-top"
-                              >
-                                {renderCell(cell)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-
-                      {ev.type === 'T' &&
-                        trackHeats.map((heat) => (
-                          <tr key={heat.heatNum}>
-                            <td className="border border-black px-1 py-1 text-center font-bold">
-                              {heat.heatNum}
-                            </td>
-                            {heat.cells.map((cell, cIdx) => (
-                              <td
-                                key={cIdx}
-                                className="border border-black px-1.5 py-1 align-top"
-                              >
-                                {renderCell(cell)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-
-                      {rows.length === 0 && (
-                        <tr>
-                          <td
-                            colSpan={numLanes + 1}
-                            className="border border-black px-2 py-2 text-center text-slate-500"
-                          >
-                            （尚未編排參賽名單）
-                          </td>
+                  {/* 接力賽專屬九欄格線（完全對標原 PDF 第 6 頁 項目 33/34/35） */}
+                  {ev.isRelay ? (
+                    <table className="w-full table-fixed border-collapse border-[2px] border-black text-[11px]">
+                      <thead>
+                        <tr className="h-5 border-b-[2px] border-black bg-white">
+                          <th colSpan={numLanes + 1} className="p-0" />
                         </tr>
-                      )}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {rows.map((r) => {
+                          const laneName = LANE_ZH[r.laneNo - 1] || `線道${r.laneNo}`;
+                          const runners =
+                            r.runners && r.runners.length > 0
+                              ? r.runners
+                              : [{ cname: r.cname, className: r.className, classNo: r.classNo }];
+                          // 依原 PDF 第 6 頁：第 1、2 欄留空，第 3~6 欄放置 4 位接力隊員（超過 4 位順排）
+                          const cells: Array<{ cname: string; className: string; classNo?: number } | null> =
+                            Array.from({ length: numLanes }, () => null);
+                          const startCol = numLanes >= 6 ? 2 : 0;
+                          runners.forEach((rn, idx) => {
+                            const col = startCol + idx;
+                            if (col < numLanes) cells[col] = rn;
+                          });
+                          return (
+                            <tr key={r.id}>
+                              <td className="w-[54px] border-b border-r border-black px-1 py-1 text-center text-[11px] font-extrabold">
+                                {laneName}
+                              </td>
+                              {cells.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className="border border-black/80 px-1.5 py-0.5 align-top"
+                                >
+                                  {cell
+                                    ? renderPersonCell(cell.cname, cell.className, cell.classNo)
+                                    : null}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  ) : (
+                    /* 一般田徑九欄格線（標題列無內直線＋粗底線，完全對標原 PDF 第 1~5 頁） */
+                    <table className="w-full table-fixed border-collapse border-[2px] border-black text-[11px]">
+                      <thead>
+                        <tr className="border-b-[2px] border-black bg-white">
+                          <th className="w-[54px] px-1 py-1 text-center text-[12px] font-extrabold">
+                            組別
+                          </th>
+                          {laneHeaders.map((lh) => (
+                            <th
+                              key={lh}
+                              className="px-1 py-1 text-center text-[12px] font-extrabold"
+                            >
+                              {lh}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ev.type === 'F' &&
+                          fieldChunks.map((chunk) => (
+                            <tr key={chunk.label}>
+                              <td className="border-b border-r border-black/80 px-1.5 py-0.5 text-right text-[11px] font-extrabold">
+                                {chunk.label}
+                              </td>
+                              {chunk.cells.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className="border border-black/80 px-1.5 py-0.5 align-top"
+                                >
+                                  {cell
+                                    ? renderPersonCell(cell.cname, cell.className, cell.classNo)
+                                    : null}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+
+                        {ev.type === 'T' &&
+                          trackHeats.map((heat) => (
+                            <tr key={heat.heatNum}>
+                              <td className="border-b border-r border-black/80 px-2 py-0.5 text-right text-[11px] font-extrabold">
+                                {heat.heatNum}
+                              </td>
+                              {heat.cells.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className="border border-black/80 px-1.5 py-0.5 align-top"
+                                >
+                                  {cell
+                                    ? renderPersonCell(cell.cname, cell.className, cell.classNo)
+                                    : null}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+
+                        {rows.length === 0 && (
+                          <tr>
+                            <td
+                              colSpan={numLanes + 1}
+                              className="border border-black/80 px-2 py-2 text-center text-slate-500"
+                            >
+                              （尚未編排參賽名單）
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               );
             })}

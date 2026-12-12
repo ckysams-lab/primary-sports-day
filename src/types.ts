@@ -131,6 +131,13 @@ export interface ProgrammeItem {
   bonusMultiplier: number;
 }
 
+export interface RelayRunner {
+  studentId?: string;
+  cname: string;
+  className: string;
+  classNo?: number;
+}
+
 export interface LaneResult {
   id: string;
   eventCode: string;
@@ -138,6 +145,7 @@ export interface LaneResult {
   laneNo: number;
   studentId?: string;
   teamLabel?: string;
+  runners?: RelayRunner[]; // 接力賽該班 4 名跑手名單
   className: string;
   classNo?: number;
   cname: string;
