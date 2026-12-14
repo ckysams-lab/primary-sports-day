@@ -482,6 +482,15 @@ export const SetupPage: React.FC<SetupPageProps> = ({
             />
             啟用網上自助報名模式
           </label>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={cfg.publicPortalEnabled !== false}
+              onChange={(e) => setCfg({ ...cfg, publicPortalEnabled: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+            />
+            開放家長 QR Code 唯讀查詢頁（免登入查子女線道與成績）
+          </label>
         </div>
 
         <div className="mt-5 overflow-x-auto">

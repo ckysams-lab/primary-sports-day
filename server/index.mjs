@@ -119,6 +119,75 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, storageMode: storage.mode, authRequired: AUTH_REQUIRED });
 });
 
+// 家長／觀眾公開唯讀查詢端點（免登入，嚴格過濾出生日期、密碼、學籍等私隱欄位，只回傳公開賽程、線道與成績）
+app.get('/api/public/meet', async (_req, res) => {
+  try {
+    const db = await storage.readDb();
+    if (!db) {
+      return res.json({ enabled: false, ready: false });
+    }
+    if (db.config?.publicPortalEnabled === false) {
+      return res.json({ enabled: false, ready: true, schoolName: db.config.schoolName });
+    }
+    const safeConfig = {
+      schoolName: db.config.schoolName,
+      meetTitle: db.config.meetTitle,
+      schoolYear: db.config.schoolYear,
+      heatsDate: db.config.heatsDate,
+      finalsDate: db.config.finalsDate,
+      venue: db.config.venue,
+      numLanes: db.config.numLanes,
+      houses: db.config.houses || [],
+    };
+    const safeEvents = (db.events || []).map((e) => ({
+      code: e.code,
+      name: e.name,
+      grade: e.grade,
+      type: e.type,
+      sex: e.sex,
+      round: e.round,
+      isRelay: e.isRelay,
+      classScore: e.classScore,
+      houseScore: e.houseScore,
+      record: e.record,
+      recordHolder: e.recordHolder,
+      recordYear: e.recordYear,
+    }));
+    const safeLanes = (db.laneResults || []).map((r) => ({
+      id: r.id,
+      eventCode: r.eventCode,
+      heatNum: r.heatNum,
+      laneNo: r.laneNo,
+      className: r.className,
+      classNo: r.classNo,
+      cname: r.cname,
+      runners: r.runners,
+      sex: r.sex,
+      house: r.house,
+      grade: r.grade,
+      record: r.record,
+      status: r.status,
+      checkedIn: Boolean(r.checkedIn),
+      heatPos: r.heatPos,
+      finalPos: r.finalPos,
+      isNewRecord: Boolean(r.isNewRecord),
+      totalScore: r.totalScore || 0,
+      remarks: r.remarks || '',
+    }));
+    res.json({
+      enabled: true,
+      ready: true,
+      updatedAt: db.updatedAt,
+      config: safeConfig,
+      programme: db.programme || [],
+      events: safeEvents,
+      laneResults: safeLanes,
+    });
+  } catch (err) {
+    res.status(500).json({ enabled: false, error: err.message });
+  }
+});
+
 // 登入狀態查詢（不需登入）
 app.get('/api/auth/status', async (req, res) => {
   try {

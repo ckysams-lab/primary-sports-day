@@ -1,14 +1,19 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   ArrowRight,
   Award,
   Calendar,
   ClipboardCheck,
+  Copy,
+  ExternalLink,
   Flame,
   Flag,
   Printer,
+  QrCode,
   Settings,
   Trophy,
+  UserCheck,
   Users,
   Wifi,
 } from 'lucide-react';
@@ -23,6 +28,7 @@ export type PageKey =
   | 'events'
   | 'entries'
   | 'programme'
+  | 'marshalling'
   | 'results'
   | 'championships'
   | 'portfolio'
@@ -36,6 +42,53 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ db, serverInfo, onNavigate }) => {
   const standings = useMemo(() => computeStandings(db), [db]);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedQr, setCopiedQr] = useState(false);
+
+  const publicUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return `${window.location.origin}/?public=1`;
+  }, []);
+
+  useEffect(() => {
+    if (!publicUrl) return;
+    QRCode.toDataURL(publicUrl, { width: 260, margin: 1 })
+      .then(setQrDataUrl)
+      .catch(() => {});
+  }, [publicUrl]);
+
+  const handleCopyPublicUrl = () => {
+    if (!publicUrl) return;
+    navigator.clipboard?.writeText(publicUrl);
+    setCopiedQr(true);
+    window.setTimeout(() => setCopiedQr(false), 2000);
+  };
+
+  const handlePrintQrPoster = () => {
+    const win = window.open('', '_blank', 'width=800,height=950');
+    if (!win) return;
+    win.document.write(`<!doctype html><html lang="zh-Hant-HK"><head><meta charset="utf-8" /><title>家長即時查詢 QR Code 海報</title>
+      <style>
+        body { font-family: "Microsoft JhengHei", "PingFang HK", sans-serif; text-align: center; padding: 36px; color: #0f172a; }
+        .box { border: 4px solid #1d4ed8; border-radius: 24px; padding: 40px 28px; max-width: 620px; margin: 0 auto; }
+        h1 { font-size: 28px; margin: 0 0 8px; }
+        h2 { font-size: 22px; color: #1d4ed8; margin: 0 0 20px; }
+        img { width: 320px; height: 320px; margin: 16px auto; display: block; }
+        p { font-size: 18px; line-height: 1.7; margin: 12px 0; }
+        .url { font-family: monospace; font-size: 13px; color: #475569; word-break: break-all; margin-top: 18px; }
+      </style></head><body>
+      <div class="box">
+        <h1>${db.config.schoolName}</h1>
+        <h2>${db.config.meetTitle} (${db.config.schoolYear})</h2>
+        <p><strong>📱 家長掃描 QR Code（免登入）</strong><br/>即時查詢子女比賽時間、組別線道及最新班際成績！</p>
+        <img src="${qrDataUrl}" alt="QR Code" />
+        <p style="font-size:15px;color:#334155;">打開手機相機掃描上方二維碼即可使用</p>
+        <div class="url">${publicUrl}</div>
+      </div>
+      <script>window.onload = function() { window.print(); };</script>
+      </body></html>`);
+    win.document.close();
+  };
 
   const completedLanes = db.laneResults.filter((r) => r.status !== '').length;
   const totalLanes = db.laneResults.length;
@@ -222,32 +275,61 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ db, serverInfo, on
           </div>
         </div>
 
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm">
-          <h3 className="mb-2 flex items-center gap-2 text-base font-bold text-emerald-900">
-            <Wifi className="h-5 w-5 text-emerald-600" /> 運動場多機協作（iPad / 筆電同步）
-          </h3>
-          <p className="text-xs leading-relaxed text-emerald-800">
-            只要其他老師的電腦、平板或手機連接同一個校內或場地 Wi-Fi，在瀏覽器輸入以下網址，即可同時進行「成績錄入」、「網上報名」或投射「即時大螢幕」：
-          </p>
-          <div className="mt-3 space-y-1.5">
-            {serverInfo && serverInfo.lanIps.length > 0 ? (
-              serverInfo.lanIps.map((ip) => (
-                <div
-                  key={ip}
-                  className="rounded-lg border border-emerald-200 bg-white px-3 py-2 font-mono text-sm font-bold text-emerald-900"
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1">
+              <h3 className="flex items-center gap-2 text-base font-bold text-blue-950">
+                <QrCode className="h-5 w-5 text-blue-600" /> 家長看台 QR Code 唯讀查詢頁
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-blue-900/80">
+                家長用手機掃碼即可<strong>免密碼</strong>查詢子女的比賽時間、組別線道、是否已檢錄報到及即時班際總分（只讀不改、隱藏私隱）。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handlePrintQrPoster}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700"
                 >
-                  http://{ip}:{serverInfo.port}
-                </div>
-              ))
-            ) : (
-              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 font-mono text-sm font-bold text-emerald-900">
-                http://localhost:3008
+                  <Printer className="h-3.5 w-3.5" /> 列印 A4 看台海報
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPublicUrl}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-white px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-50"
+                >
+                  <Copy className="h-3.5 w-3.5" /> {copiedQr ? '已複製網址！' : '複製網址'}
+                </button>
+                <a
+                  href={publicUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  預覽 <ExternalLink className="h-3 w-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('marshalling')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <UserCheck className="h-3.5 w-3.5" /> 開啟檢錄手機點名
+                </button>
               </div>
+            </div>
+            {qrDataUrl && (
+              <img
+                src={qrDataUrl}
+                alt="家長查詢 QR Code"
+                className="h-28 w-28 shrink-0 rounded-xl border border-blue-200 bg-white p-1.5 shadow-xs"
+              />
             )}
           </div>
-          <p className="mt-3 text-[11px] text-emerald-700">
-            所有資料會自動即時儲存至本機 <code className="rounded bg-white px-1">data/sportsday.json</code>，無須安裝任何資料庫驅動程式。
-          </p>
+          {serverInfo && serverInfo.lanIps.length > 0 && (
+            <div className="mt-3 flex items-center gap-1.5 border-t border-blue-200/70 pt-2.5 text-[11px] text-blue-800">
+              <Wifi className="h-3.5 w-3.5" />
+              區域網連線位址：{serverInfo.lanIps.map((ip) => `http://${ip}:${serverInfo.port}`).join(' ｜ ')}
+            </div>
+          )}
         </div>
       </div>
     </div>

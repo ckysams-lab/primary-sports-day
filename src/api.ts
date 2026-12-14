@@ -27,6 +27,69 @@ export interface AuthStatus {
   meetTitle?: string;
 }
 
+export interface PublicMeetPayload {
+  enabled: boolean;
+  ready?: boolean;
+  updatedAt?: string;
+  schoolName?: string;
+  config?: {
+    schoolName: string;
+    meetTitle: string;
+    schoolYear: string;
+    heatsDate: string;
+    finalsDate: string;
+    venue: string;
+    numLanes: number;
+    houses: HouseDefinition[];
+  };
+  programme?: ProgrammeItem[];
+  events?: Array<{
+    code: string;
+    name: string;
+    grade: string;
+    type: 'T' | 'F';
+    sex: 'M' | 'F' | 'X';
+    round: 'HEAT' | 'FINAL' | 'DIRECT_FINAL';
+    isRelay: boolean;
+    classScore: boolean;
+    houseScore: boolean;
+    record: string;
+    recordHolder: string;
+    recordYear: string;
+  }>;
+  laneResults?: Array<{
+    id: string;
+    eventCode: string;
+    heatNum: number;
+    laneNo: number;
+    className: string;
+    classNo?: number;
+    cname: string;
+    runners?: Array<{ cname: string; className: string; classNo?: number }>;
+    sex: 'M' | 'F' | 'X';
+    house: string;
+    grade: string;
+    record: string;
+    status: string;
+    checkedIn: boolean;
+    heatPos?: number;
+    finalPos?: number;
+    isNewRecord: boolean;
+    totalScore: number;
+    remarks: string;
+  }>;
+}
+
+export async function fetchPublicMeet(): Promise<PublicMeetPayload | null> {
+  try {
+    const res = await fetch('/api/public/meet');
+    if (!res.ok) return null;
+    return (await res.json()) as PublicMeetPayload;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchAuthStatus(): Promise<AuthStatus> {
   try {
     const res = await fetch('/api/auth/status');

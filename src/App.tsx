@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Settings,
   Trophy,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import type { EntryRecord, LaneResult, SportsDatabase } from './types.ts';
@@ -38,10 +39,12 @@ import { StudentsPage } from './pages/StudentsPage.tsx';
 import { EventsPage } from './pages/EventsPage.tsx';
 import { EntriesPage } from './pages/EntriesPage.tsx';
 import { ProgrammePage } from './pages/ProgrammePage.tsx';
+import { MarshallingPage } from './pages/MarshallingPage.tsx';
 import { ResultsPage } from './pages/ResultsPage.tsx';
 import { ChampionshipsPage } from './pages/ChampionshipsPage.tsx';
 import { PortfolioPage } from './pages/PortfolioPage.tsx';
 import { PrintCenterPage } from './pages/PrintCenterPage.tsx';
+import { PublicPortalPage } from './pages/PublicPortalPage.tsx';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }> = [
   { key: 'dashboard', label: '總覽主頁', icon: LayoutDashboard },
@@ -50,6 +53,7 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }>
   { key: 'events', label: '比賽項目', icon: Flag },
   { key: 'entries', label: '報名系統', icon: ClipboardCheck },
   { key: 'programme', label: '賽程編道', icon: Calendar },
+  { key: 'marshalling', label: '檢錄點名', icon: UserCheck },
   { key: 'results', label: '成績錄入', icon: Award },
   { key: 'championships', label: '冠軍總榜', icon: Trophy },
   { key: 'portfolio', label: '歷年檔案／升班', icon: GraduationCap },
@@ -57,6 +61,18 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }>
 ];
 
 export default function App() {
+  // 若網址帶有 ?public=1，直接進入家長看台免登入唯讀查詢頁
+  const isPublicMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('public') === '1';
+  if (isPublicMode) {
+    return <PublicPortalPage />;
+  }
+
+  return <TeacherApp />;
+}
+
+function TeacherApp() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [loginPwd, setLoginPwd] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -453,6 +469,13 @@ export default function App() {
           )}
           {page === 'programme' && (
             <ProgrammePage db={db} onUpdateDb={updateDb} onNotify={notify} />
+          )}
+          {page === 'marshalling' && (
+            <MarshallingPage
+              db={db}
+              onSaveEventResults={saveSingleEventResults}
+              onNotify={notify}
+            />
           )}
           {page === 'results' && (
             <ResultsPage

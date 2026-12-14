@@ -54,6 +54,7 @@ export interface SchoolConfig {
   houses: HouseDefinition[];
   championshipMode: 'class' | 'house' | 'both';
   onlineEntryEnabled: boolean;
+  publicPortalEnabled?: boolean; // 是否開放家長 QR Code 唯讀查詢頁（預設開啟）
   adminPassword: string;
   booklet?: BookletSettings;
 }
@@ -157,6 +158,7 @@ export interface LaneResult {
   attempts?: string[]; // 田賽三次試跳/試擲
   record: string;
   status: ResultStatus;
+  checkedIn?: boolean; // 檢錄處點名：已報到
   heatPos?: number;
   finalPos?: number;
   isNewRecord?: boolean;
