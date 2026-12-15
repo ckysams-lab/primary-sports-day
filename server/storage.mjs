@@ -3,6 +3,116 @@ import path from 'node:path';
 import { Pool } from 'pg';
 
 /**
+ * 在儲存單一項目成績時，自動比對舊值與新值：
+ * 1. 只為有變動的運動員更新 updatedBy 與 updatedAt（未變動者保留原本錄入老師）
+ * 2. 自動產生精確的「舊值 → 新值」審計日誌（保留最近 1000 筆）
+ */
+function mergeEventResultsWithAudit(db, eventCode, incomingRows, operatorName) {
+  const teacher = (operatorName || '').trim() || '未具名老師';
+  const nowIso = new Date().toISOString();
+  const prevRows = (db.laneResults || []).filter((r) => r.eventCode === eventCode);
+  const prevMap = new Map(prevRows.map((r) => [r.id, r]));
+  const ev = (db.events || []).find((e) => e.code === eventCode);
+  const eventName = ev?.name || eventCode;
+
+  const newLogs = [];
+  let lockChanged = null;
+
+  const stampedRows = incomingRows.map((next) => {
+    const prev = prevMap.get(next.id);
+    if (!prev) {
+      return { ...next, updatedBy: next.updatedBy || teacher, updatedAt: next.updatedAt || nowIso };
+    }
+
+    const prevRec = String(prev.record || '');
+    const nextRec = String(next.record || '');
+    const prevStatus = String(prev.status || '');
+    const nextStatus = String(next.status || '');
+    const prevAttempts = JSON.stringify(prev.attempts || []);
+    const nextAttempts = JSON.stringify(next.attempts || []);
+    const prevChecked = Boolean(prev.checkedIn);
+    const nextChecked = Boolean(next.checkedIn);
+    const prevLocked = Boolean(prev.locked);
+    const nextLocked = Boolean(next.locked);
+
+    if (prevLocked !== nextLocked) {
+      lockChanged = nextLocked ? 'LOCK' : 'UNLOCK';
+    }
+
+    const changes = [];
+    if (prevRec !== nextRec) {
+      changes.push(`成績「${prevRec || '空白'}」→「${nextRec || '空白'}」`);
+    }
+    if (prevAttempts !== nextAttempts && next.attempts) {
+      changes.push(`試跳/擲 [${(next.attempts || []).map((a) => a || '-').join(', ')}]`);
+    }
+    if (prevStatus !== nextStatus && !(prevRec !== nextRec && nextStatus === 'OK')) {
+      changes.push(`狀態「${prevStatus || '未定'}」→「${nextStatus || '清除'}」`);
+    }
+    if (prevChecked !== nextChecked) {
+      changes.push(nextChecked ? '檢錄報到 ✓' : '取消報到');
+    }
+
+    if (changes.length > 0) {
+      const targetLabel = `${next.className || ''}${next.classNo ? `(${next.classNo})` : ''} ${next.cname || ''}`.trim();
+      const action =
+        prevRec !== nextRec || prevAttempts !== nextAttempts
+          ? 'RESULT_EDIT'
+          : prevStatus !== nextStatus
+            ? 'STATUS_CHANGE'
+            : 'MARSHALLING';
+
+      newLogs.push({
+        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowIso,
+        teacher,
+        action,
+        eventCode,
+        eventName,
+        targetLabel,
+        detail: changes.join('；'),
+      });
+
+      return { ...next, updatedBy: teacher, updatedAt: nowIso };
+    }
+
+    return {
+      ...next,
+      updatedBy: prev.updatedBy || next.updatedBy,
+      updatedAt: prev.updatedAt || next.updatedAt,
+    };
+  });
+
+  if (lockChanged) {
+    newLogs.push({
+      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowIso,
+      teacher,
+      action: lockChanged,
+      eventCode,
+      eventName,
+      targetLabel: '整個項目',
+      detail: lockChanged === 'LOCK' ? '鎖定此項目成績（防止修改）' : '解鎖此項目成績（允許修改）',
+    });
+  }
+
+  const others = (db.laneResults || []).filter((r) => r.eventCode !== eventCode);
+  const existingLogs = Array.isArray(db.auditLogs) ? db.auditLogs : [];
+  const nextAuditLogs = [...newLogs, ...existingLogs].slice(0, 1000);
+
+  return {
+    payload: {
+      ...db,
+      laneResults: [...others, ...stampedRows],
+      auditLogs: nextAuditLogs,
+      updatedAt: nowIso,
+    },
+    stampedRows,
+    newLogs,
+  };
+}
+
+/**
  * 雙引擎資料儲存層：
  * - 雲端模式：設定環境變數 DATABASE_URL 時，自動使用 PostgreSQL（支援 Render / Railway / Supabase / Neon），
  *   即使免費雲端容器重啟，學生六年檔案與備份也永不遺失。
@@ -106,7 +216,7 @@ export function createStorage(rootDir) {
           return payload;
         });
       },
-      async patchEventResults(eventCode, laneResults) {
+      async patchEventResults(eventCode, laneResults, operatorName) {
         await initPromise;
         return withPgRetry(async () => {
           const client = await pool.connect();
@@ -120,18 +230,18 @@ export function createStorage(rootDir) {
               return null;
             }
             const db = rows[0].data;
-            const others = (db.laneResults || []).filter((r) => r.eventCode !== eventCode);
-            const payload = {
-              ...db,
-              laneResults: [...others, ...laneResults],
-              updatedAt: new Date().toISOString(),
-            };
+            const { payload, stampedRows, newLogs } = mergeEventResultsWithAudit(
+              db,
+              eventCode,
+              laneResults,
+              operatorName
+            );
             await client.query(
               `UPDATE sports_state SET data = $1::jsonb, updated_at = NOW() WHERE id = 'main'`,
               [JSON.stringify(payload)]
             );
             await client.query('COMMIT');
-            return payload;
+            return { ...payload, _stampedRows: stampedRows, _newLogs: newLogs };
           } catch (err) {
             await client.query('ROLLBACK').catch(() => {});
             throw err;
@@ -238,11 +348,17 @@ export function createStorage(rootDir) {
       fs.renameSync(tmpFile, dbFile);
       return payload;
     },
-    async patchEventResults(eventCode, laneResults) {
+    async patchEventResults(eventCode, laneResults, operatorName) {
       const db = await this.readDb();
       if (!db) return null;
-      const others = (db.laneResults || []).filter((r) => r.eventCode !== eventCode);
-      return await this.writeDb({ ...db, laneResults: [...others, ...laneResults] });
+      const { payload, stampedRows, newLogs } = mergeEventResultsWithAudit(
+        db,
+        eventCode,
+        laneResults,
+        operatorName
+      );
+      const saved = await this.writeDb(payload);
+      return { ...saved, _stampedRows: stampedRows, _newLogs: newLogs };
     },
     async mutateEntries({ add = [], remove = [] }) {
       const db = await this.readDb();

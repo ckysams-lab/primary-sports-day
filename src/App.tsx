@@ -72,11 +72,30 @@ export default function App() {
   return <TeacherApp />;
 }
 
+const OPERATOR_KEY = 'caps_operator_name_v1';
+
 function TeacherApp() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [operatorName, setOperatorName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(OPERATOR_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [loginPwd, setLoginPwd] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+
+  const updateOperatorName = useCallback((name: string) => {
+    const trimmed = name.trim();
+    setOperatorName(trimmed);
+    try {
+      localStorage.setItem(OPERATOR_KEY, trimmed);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const [db, setDb] = useState<SportsDatabase | null>(null);
   const [page, setPage] = useState<PageKey>('dashboard');
@@ -127,6 +146,11 @@ function TeacherApp() {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    if (!operatorName.trim()) {
+      setLoginError('請輸入您的老師姓名或崗位（用於成績錄入追蹤）');
+      return;
+    }
+    updateOperatorName(operatorName);
     setLoginBusy(true);
     const res = await loginAdmin(loginPwd);
     setLoginBusy(false);
@@ -194,38 +218,57 @@ function TeacherApp() {
     });
   }, []);
 
-  // 單一項目成績防撞儲存：只更新該項目 laneResults，不覆蓋其他裝置正在編輯的項目
-  const saveSingleEventResults = useCallback((eventCode: string, nextEventRows: LaneResult[]) => {
-    setDb((prev) => {
-      if (!prev) return prev;
-      const next: SportsDatabase = {
-        ...prev,
-        updatedAt: new Date().toISOString(),
-        laneResults: [
-          ...prev.laneResults.filter((r) => r.eventCode !== eventCode),
-          ...nextEventRows,
-        ],
-      };
-      lastUpdatedAtRef.current = next.updatedAt;
-      setSaveState('saving');
-      isSavingRef.current = true;
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      const doSave = async () => {
-        const res = await saveEventResultsAtomic(eventCode, nextEventRows);
-        isSavingRef.current = false;
-        if (res.ok) {
-          if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
-          pendingRetryFnRef.current = null;
-          setSaveState('saved');
-        } else {
-          pendingRetryFnRef.current = doSave;
-          setSaveState('error');
-        }
-      };
-      saveTimerRef.current = window.setTimeout(doSave, 200);
-      return next;
-    });
-  }, []);
+  // 單一項目成績防撞儲存：只更新該項目 laneResults，並附帶操作老師姓名寫入審計日誌
+  const saveSingleEventResults = useCallback(
+    (eventCode: string, nextEventRows: LaneResult[]) => {
+      const currentOp = operatorName.trim() || '未具名老師';
+      setDb((prev) => {
+        if (!prev) return prev;
+        const next: SportsDatabase = {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          laneResults: [
+            ...prev.laneResults.filter((r) => r.eventCode !== eventCode),
+            ...nextEventRows,
+          ],
+        };
+        lastUpdatedAtRef.current = next.updatedAt;
+        setSaveState('saving');
+        isSavingRef.current = true;
+        if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+        const doSave = async () => {
+          const res = await saveEventResultsAtomic(eventCode, nextEventRows, currentOp);
+          isSavingRef.current = false;
+          if (res.ok) {
+            if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
+            if (res.laneResults || (res.newLogs && res.newLogs.length > 0)) {
+              setDb((cur) => {
+                if (!cur) return cur;
+                return {
+                  ...cur,
+                  laneResults: res.laneResults
+                    ? [...cur.laneResults.filter((r) => r.eventCode !== eventCode), ...res.laneResults]
+                    : cur.laneResults,
+                  auditLogs:
+                    res.newLogs && res.newLogs.length > 0
+                      ? [...res.newLogs, ...(cur.auditLogs || [])].slice(0, 1000)
+                      : cur.auditLogs,
+                };
+              });
+            }
+            pendingRetryFnRef.current = null;
+            setSaveState('saved');
+          } else {
+            pendingRetryFnRef.current = doSave;
+            setSaveState('error');
+          }
+        };
+        saveTimerRef.current = window.setTimeout(doSave, 200);
+        return next;
+      });
+    },
+    [operatorName]
+  );
 
   // 報名系統單筆原子增刪：多位班主任同時幫不同班級報名時絕不互蓋
   const handleMutateEntries = useCallback(
@@ -300,10 +343,23 @@ function TeacherApp() {
 
           <div className="space-y-4">
             <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                老師姓名 / 崗位（必填，用於成績錄入追蹤）
+              </label>
+              <input
+                type="text"
+                autoFocus
+                required
+                placeholder="例如：陳老師（終點計時）"
+                value={operatorName}
+                onChange={(e) => setOperatorName(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">老師登入密碼</label>
               <input
                 type="password"
-                autoFocus
                 required
                 placeholder="請輸入密碼"
                 value={loginPwd}
@@ -401,7 +457,25 @@ function TeacherApp() {
                 <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
               </div>
             )}
-            <div className="mt-1 text-[11px] text-slate-400">
+            <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px]">
+              <span className="truncate font-semibold text-slate-700">
+                操作者：{operatorName || '未填姓名'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = window.prompt('請輸入目前操作老師姓名或崗位（如：陳老師-跳遠）：', operatorName);
+                  if (next !== null && next.trim()) {
+                    updateOperatorName(next);
+                    notify(`已切換目前操作者為：${next.trim()}`);
+                  }
+                }}
+                className="ml-1 shrink-0 font-bold text-blue-600 hover:underline"
+              >
+                切換
+              </button>
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-400">
               {db.config.schoolYear} · {db.config.meetTitle}
             </div>
             {auth.authRequired && (
@@ -480,6 +554,8 @@ function TeacherApp() {
           {page === 'results' && (
             <ResultsPage
               db={db}
+              operatorName={operatorName}
+              onChangeOperatorName={updateOperatorName}
               onUpdateDb={updateDb}
               onSaveEventResults={saveSingleEventResults}
               onNotify={notify}

@@ -282,15 +282,27 @@ app.put('/api/db', requireAuth, async (req, res) => {
 app.patch('/api/events/:eventCode/results', requireAuth, async (req, res) => {
   try {
     const eventCode = decodeURIComponent(req.params.eventCode);
-    const { laneResults } = req.body || {};
+    const { laneResults, operatorName } = req.body || {};
     if (!Array.isArray(laneResults)) {
       return res.status(400).json({ ok: false, error: '無效的成績資料格式' });
     }
-    const saved = await storage.patchEventResults(eventCode, laneResults);
+    const headerOp = req.headers['x-teacher-name']
+      ? decodeURIComponent(String(req.headers['x-teacher-name']))
+      : '';
+    const saved = await storage.patchEventResults(
+      eventCode,
+      laneResults,
+      operatorName || headerOp || '未具名老師'
+    );
     if (!saved) {
       return res.status(404).json({ ok: false, error: '尚未初始化資料庫' });
     }
-    res.json({ ok: true, updatedAt: saved.updatedAt });
+    res.json({
+      ok: true,
+      updatedAt: saved.updatedAt,
+      laneResults: saved._stampedRows,
+      newLogs: saved._newLogs || [],
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

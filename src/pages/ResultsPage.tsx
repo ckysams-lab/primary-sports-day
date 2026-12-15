@@ -3,13 +3,18 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  Download,
   Flame,
+  History,
   Lock,
   Sparkles,
   Unlock,
+  UserPen,
+  X,
   Zap,
 } from 'lucide-react';
 import type { LaneResult, ResultStatus, SportsDatabase } from '../types.ts';
+import { downloadTextFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
   getBestFieldAttempt,
@@ -19,13 +24,39 @@ import {
 
 interface ResultsPageProps {
   db: SportsDatabase;
+  operatorName: string;
+  onChangeOperatorName: (name: string) => void;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
   onSaveEventResults: (eventCode: string, nextEventRows: LaneResult[]) => void;
   onNotify: (msg: string) => void;
 }
 
+function formatShortTime(iso?: string): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
+function formatFullTime(iso?: string): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(
+      d.getHours()
+    ).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  } catch {
+    return iso;
+  }
+}
+
 export const ResultsPage: React.FC<ResultsPageProps> = ({
   db,
+  operatorName,
+  onChangeOperatorName,
   onUpdateDb,
   onSaveEventResults,
   onNotify,
@@ -38,7 +69,40 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     sortedProgramme[0]?.eventCode || db.events[0]?.code || ''
   );
   const [rapidMode, setRapidMode] = useState(true);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditTeacherFilter, setAuditTeacherFilter] = useState('ALL');
+  const [auditEventOnly, setAuditEventOnly] = useState(false);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const allAuditLogs = db.auditLogs || [];
+  const auditTeachers = useMemo(
+    () => [...new Set(allAuditLogs.map((l) => l.teacher))].sort(),
+    [allAuditLogs]
+  );
+  const filteredLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return allAuditLogs.filter((l) => {
+      if (auditEventOnly && l.eventCode !== selectedCode) return false;
+      if (auditTeacherFilter !== 'ALL' && l.teacher !== auditTeacherFilter) return false;
+      if (!q) return true;
+      return (
+        l.teacher.toLowerCase().includes(q) ||
+        l.eventName.toLowerCase().includes(q) ||
+        l.targetLabel.toLowerCase().includes(q) ||
+        l.detail.toLowerCase().includes(q)
+      );
+    });
+  }, [allAuditLogs, auditEventOnly, selectedCode, auditTeacherFilter, auditSearch]);
+
+  const handleExportAuditCsv = () => {
+    const header = '時間,操作老師,操作類型,項目名稱,對象,變更內容';
+    const lines = filteredLogs.map(
+      (l) =>
+        `"${formatFullTime(l.timestamp)}","${l.teacher}","${l.action}","${l.eventName}","${l.targetLabel}","${l.detail}"`
+    );
+    downloadTextFile(`成績修改審計日誌_${db.config.schoolYear}.csv`, [header, ...lines].join('\n'));
+  };
 
   const eventMap = useMemo(() => new Map(db.events.map((e) => [e.code, e])), [db.events]);
   const activeEvent = eventMap.get(selectedCode);
@@ -234,21 +298,49 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         <div>
           <h1 className="text-2xl font-bold text-slate-900">比賽成績錄入與即時計分</h1>
           <p className="text-sm text-slate-500">
-            支援多機同時錄入防覆蓋、極速數字輸入（按 Enter 自動補小數點並跳下一線道）與成績核對鎖定
+            自動記錄每筆成績的輸入老師與修改前／後歷史，方便隨時核對追查誤填
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setRapidMode(!rapidMode)}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-            rapidMode
-              ? 'border-amber-300 bg-amber-50 text-amber-800'
-              : 'border-slate-300 bg-white text-slate-600'
-          }`}
-        >
-          <Zap className="h-4 w-4" />
-          極速數字模式：{rapidMode ? '開啟（如 1452 → 14.52）' : '關閉'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = window.prompt('請輸入您的老師姓名或崗位（例：陳老師-終點）：', operatorName);
+              if (next !== null && next.trim()) {
+                onChangeOperatorName(next);
+                onNotify(`目前錄入老師已設為：${next.trim()}`);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              operatorName
+                ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                : 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+            }`}
+          >
+            <UserPen className="h-4 w-4" />
+            {operatorName ? `錄入老師：${operatorName}` : '⚠️ 請先填寫錄入老師姓名'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAuditModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <History className="h-4 w-4 text-blue-600" />
+            修改紀錄 ({allAuditLogs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRapidMode(!rapidMode)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              rapidMode
+                ? 'border-amber-300 bg-amber-50 text-amber-800'
+                : 'border-slate-300 bg-white text-slate-600'
+            }`}
+          >
+            <Zap className="h-4 w-4" />
+            極速數字：{rapidMode ? '開' : '關'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -602,6 +694,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                                       <span className="text-[11px] text-slate-500">{r.remarks}</span>
                                     )}
                                   </div>
+                                  {r.updatedBy && (
+                                    <div className="mt-0.5 text-[10px] text-slate-400">
+                                      {r.updatedBy}
+                                      {r.updatedAt && ` · ${formatShortTime(r.updatedAt)}`}
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -620,6 +718,104 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
           )}
         </div>
       </div>
+
+      {/* 成績修改審計日誌彈窗（追查哪位老師修改了什麼） */}
+      {showAuditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+                  <History className="h-5 w-5 text-blue-600" />
+                  成績錄入與修改審計日誌
+                </h3>
+                <p className="text-xs text-slate-500">
+                  自動追蹤每一次成績輸入、修改前／後數值、缺席標記、檢錄報到與項目鎖定紀錄
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuditModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <input
+                placeholder="搜尋老師、項目、學生姓名或修改內容..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+              <select
+                value={auditTeacherFilter}
+                onChange={(e) => setAuditTeacherFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              >
+                <option value="ALL">全部老師 ({auditTeachers.length})</option>
+                {auditTeachers.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={auditEventOnly}
+                  onChange={(e) => setAuditEventOnly(e.target.checked)}
+                />
+                只看目前項目
+              </label>
+              <button
+                type="button"
+                onClick={handleExportAuditCsv}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" /> 匯出 CSV
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-100 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2">時間</th>
+                    <th className="px-3 py-2">操作老師</th>
+                    <th className="px-3 py-2">比賽項目</th>
+                    <th className="px-3 py-2">學生 / 對象</th>
+                    <th className="px-3 py-2">變更內容（舊值 → 新值）</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredLogs.map((l) => (
+                    <tr key={l.id} className="hover:bg-slate-50">
+                      <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-slate-500">
+                        {formatFullTime(l.timestamp)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 font-bold text-blue-700">
+                        {l.teacher}
+                      </td>
+                      <td className="px-3 py-2 font-medium text-slate-800">{l.eventName}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-900">{l.targetLabel}</td>
+                      <td className="px-3 py-2 text-slate-700">{l.detail}</td>
+                    </tr>
+                  ))}
+                  {filteredLogs.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
+                        尚無符合條件的成績修改紀錄。
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

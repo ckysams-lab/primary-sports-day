@@ -1,4 +1,5 @@
 import type {
+  AuditLogEntry,
   EntryRecord,
   HouseDefinition,
   LaneResult,
@@ -171,16 +172,30 @@ async function fetchWithRetry(
 
 export async function saveEventResultsAtomic(
   eventCode: string,
-  laneResults: LaneResult[]
-): Promise<{ ok: boolean; updatedAt?: string }> {
+  laneResults: LaneResult[],
+  operatorName?: string
+): Promise<{
+  ok: boolean;
+  updatedAt?: string;
+  laneResults?: LaneResult[];
+  newLogs?: AuditLogEntry[];
+}> {
   try {
     const res = await fetchWithRetry(`/api/events/${encodeURIComponent(eventCode)}/results`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ laneResults }),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(operatorName ? { 'X-Teacher-Name': encodeURIComponent(operatorName) } : {}),
+      },
+      body: JSON.stringify({ laneResults, operatorName }),
     });
     if (!res.ok) return { ok: false };
-    return (await res.json()) as { ok: boolean; updatedAt?: string };
+    return (await res.json()) as {
+      ok: boolean;
+      updatedAt?: string;
+      laneResults?: LaneResult[];
+      newLogs?: AuditLogEntry[];
+    };
   } catch {
     return { ok: false };
   }

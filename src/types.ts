@@ -172,6 +172,19 @@ export interface LaneResult {
   totalScore: number;
   remarks: string;
   locked: boolean;
+  updatedBy?: string; // 最後錄入／修改的老師姓名
+  updatedAt?: string; // 最後錄入／修改時間 (ISO)
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  teacher: string;
+  action: 'RESULT_EDIT' | 'STATUS_CHANGE' | 'MARSHALLING' | 'LOCK' | 'UNLOCK' | 'OTHER';
+  eventCode: string;
+  eventName: string;
+  targetLabel: string; // 例如：6E(13) 李明澤
+  detail: string; // 例如：成績 "" → "13.45"
 }
 
 export interface BrokenRecordLog {
@@ -247,4 +260,5 @@ export interface SportsDatabase {
   brokenRecords: BrokenRecordLog[];
   serviceTeams: ServiceTeam[];
   archives?: YearlyArchive[]; // 歷屆運動會永久封存檔案
+  auditLogs?: AuditLogEntry[]; // 成績錄入與修改審計日誌（保留最近 1000 筆）
 }
