@@ -177,7 +177,7 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
     }));
   };
 
-  // 接力賽專屬：隨機抽籤重新分配線道（保持居中優先線道如 3~7 道，隨機分配給各班）
+  // 接力賽專屬：隨機抽籤重新分配組別與線道（超過跑道數時自動均勻分多組）
   const handleRandomDrawRelayLanes = (code: string) => {
     const rows = db.laneResults.filter((r) => r.eventCode === code);
     if (rows.length <= 1) return;
@@ -186,21 +186,34 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
       db.config.laneOrder && db.config.laneOrder.length >= lanes
         ? db.config.laneOrder.slice(0, lanes)
         : [3, 4, 5, 6, 7, 2, 1, 8];
-    const targetLanes = laneOrder.slice(0, rows.length);
-    // Fisher-Yates 洗牌
-    const shuffled = [...targetLanes];
-    for (let i = shuffled.length - 1; i > 0; i--) {
+
+    // 先將所有隊伍隨機洗牌，再按組均勻分配線道
+    const shuffledRows = [...rows];
+    for (let i = shuffledRows.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      [shuffledRows[i], shuffledRows[j]] = [shuffledRows[j], shuffledRows[i]];
     }
-    const updated = rows
-      .map((r, idx) => ({ ...r, heatNum: 1, laneNo: shuffled[idx] ?? idx + 1 }))
-      .sort((a, b) => a.laneNo - b.laneNo);
+
+    const totalHeats = Math.max(1, Math.ceil(shuffledRows.length / lanes));
+    const baseSize = Math.floor(shuffledRows.length / totalHeats);
+    const extra = shuffledRows.length % totalHeats;
+
+    const updated: typeof rows = [];
+    let cursor = 0;
+    for (let h = 1; h <= totalHeats; h++) {
+      const count = baseSize + (h <= extra ? 1 : 0);
+      const assignedLanes = laneOrder.slice(0, count).sort((a, b) => a - b);
+      for (let i = 0; i < count; i++) {
+        const r = shuffledRows[cursor++];
+        updated.push({ ...r, heatNum: h, laneNo: assignedLanes[i] ?? i + 1 });
+      }
+    }
+
     onUpdateDb((prev) => ({
       ...prev,
       laneResults: [...prev.laneResults.filter((r) => r.eventCode !== code), ...updated],
     }));
-    onNotify('已完成接力賽隨機抽籤編配跑道！');
+    onNotify(`已完成隨機抽籤分組編道（共 ${totalHeats} 組）！`);
   };
 
   const LANE_NAMES = ['線道一', '線道二', '線道三', '線道四', '線道五', '線道六', '線道七', '線道八', '線道九', '線道十'];
@@ -546,7 +559,12 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 text-slate-500">
                           <tr>
-                            {!selectedEvent.isRelay && <th className="w-20 px-3 py-2">組別</th>}
+                            {(!selectedEvent.isRelay ||
+                              selectedEvent.isInvitation ||
+                              /親子|邀請|家長|舊生/i.test(selectedEvent.name + selectedEvent.code) ||
+                              groupedByHeat.length > 1) && (
+                              <th className="w-20 px-3 py-2">組別</th>
+                            )}
                             <th className="w-28 px-3 py-2">
                               {selectedEvent.type === 'F' ? '出場序' : '線道'}
                             </th>
@@ -561,7 +579,10 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                         <tbody className="divide-y divide-slate-100">
                           {rows.map((r) => (
                             <tr key={r.id} className="hover:bg-slate-50">
-                              {!selectedEvent.isRelay && (
+                              {(!selectedEvent.isRelay ||
+                                selectedEvent.isInvitation ||
+                                /親子|邀請|家長|舊生/i.test(selectedEvent.name + selectedEvent.code) ||
+                                groupedByHeat.length > 1) && (
                                 <td className="px-3 py-1.5">
                                   <input
                                     type="number"
