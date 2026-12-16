@@ -111,8 +111,18 @@ export const SetupPage: React.FC<SetupPageProps> = ({
   };
 
   const handleSaveConfig = () => {
-    onUpdateDb((prev) => ({ ...prev, config: cfg }));
-    onNotify('已儲存系統設定');
+    const fmt = cfg.parentChildRelayFormat || '4x100';
+    onUpdateDb((prev) => ({
+      ...prev,
+      config: { ...cfg, parentChildRelayFormat: fmt },
+      events: prev.events.map((ev) => {
+        if (ev.code === '親子接力' || ev.name.includes('親子接力')) {
+          return { ...ev, name: `親子接力賽${fmt}米` };
+        }
+        return ev;
+      }),
+    }));
+    onNotify(`已儲存系統設定（親子接力賽制：${fmt}米）`);
   };
 
   const handleBackup = async () => {
@@ -450,6 +460,23 @@ export const SetupPage: React.FC<SetupPageProps> = ({
               <option value="class">只設班際錦標</option>
               <option value="house">只設社際錦標</option>
               <option value="both">班際 + 社際並行</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">親子接力賽制格式</label>
+            <select
+              value={cfg.parentChildRelayFormat || '4x100'}
+              onChange={(e) =>
+                setCfg({
+                  ...cfg,
+                  parentChildRelayFormat: e.target.value as '2x100' | '2x200' | '4x100',
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-800"
+            >
+              <option value="2x100">2×100 米 (2x100)</option>
+              <option value="2x200">2×200 米 (2x200)</option>
+              <option value="4x100">4×100 米 (4x100)</option>
             </select>
           </div>
         </div>

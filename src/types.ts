@@ -55,6 +55,7 @@ export interface SchoolConfig {
   championshipMode: 'class' | 'house' | 'both';
   onlineEntryEnabled: boolean;
   publicPortalEnabled?: boolean; // 是否開放家長 QR Code 唯讀查詢頁（預設開啟）
+  parentChildRelayFormat?: '2x100' | '2x200' | '4x100'; // 親子接力賽制格式
   adminPassword: string;
   booklet?: BookletSettings;
 }
