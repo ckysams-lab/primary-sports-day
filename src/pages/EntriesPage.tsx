@@ -112,8 +112,10 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({
     onMutateEntries({ add: [newRec] });
   };
 
-  const toggleRelayRunner = (eventCode: string, student: Student) => {
-    const teamLabel = `${activeClass}班代表隊`;
+  const toggleRelayRunner = (eventCode: string, student: Student, isInvitation?: boolean) => {
+    const teamLabel = isInvitation
+      ? `${student.cname} (${student.className})`
+      : `${activeClass}班代表隊`;
     const exists = db.entries.some(
       (e) => e.eventCode === eventCode && e.studentId === student.id
     );
@@ -262,19 +264,20 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({
             </span>
           </div>
 
-          {/* 班際接力跑手選擇器（可直接選 4 名正選＋後備，自動歸為同一線道） */}
+          {/* 接力賽報名區（自動區分：班際 4 棒接力 vs 親子／自由參加不限人數接力） */}
           {relayEvents.length > 0 && activeClass && (
             <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-sm font-bold text-amber-950">
-                  {activeClass} 班接力隊跑手報名（同班跑手會自動歸入同一條線道）
+                  {activeClass} 班接力及親子項目報名
                 </div>
                 <span className="text-xs text-amber-800">
-                  一般 4×100m 接力建議每班選擇 4 位跑手（點選學生姓名即可加入／移除）
+                  班際 4×100m 建議選 4 位跑手；親子／邀請接力自由參加、不限每班人數
                 </span>
               </div>
               <div className="space-y-3">
                 {relayEvents.map((ev) => {
+                  const isFreeRelay = Boolean(ev.isInvitation) || /親子|邀請|家長|舊生/i.test(ev.name + ev.code);
                   const clsIds = new Set(classStudents.map((s) => s.id));
                   const selectedRunners = db.entries
                     .filter((e) => e.eventCode === ev.code && clsIds.has(e.studentId))
@@ -286,31 +289,43 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({
                   return (
                     <div
                       key={ev.code}
-                      className="rounded-xl border border-amber-200 bg-white p-3.5 shadow-xs"
+                      className={`rounded-xl border bg-white p-3.5 shadow-xs ${
+                        isFreeRelay ? 'border-sky-200' : 'border-amber-200'
+                      }`}
                     >
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <CheckCircle2
                             className={`h-4 w-4 ${
-                              selectedRunners.length >= 4
-                                ? 'text-emerald-600'
-                                : selectedRunners.length > 0
-                                  ? 'text-amber-500'
+                              isFreeRelay
+                                ? selectedRunners.length > 0
+                                  ? 'text-sky-600'
                                   : 'text-slate-300'
+                                : selectedRunners.length >= 4
+                                  ? 'text-emerald-600'
+                                  : selectedRunners.length > 0
+                                    ? 'text-amber-500'
+                                    : 'text-slate-300'
                             }`}
                           />
                           <span className="text-sm font-bold text-slate-900">{ev.name}</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                              selectedRunners.length === 4
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : selectedRunners.length > 0
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            已選 {selectedRunners.length} / 4 人
-                          </span>
+                          {isFreeRelay ? (
+                            <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                              自由參加・不限人數（本班已報 {selectedRunners.length} 人）
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                selectedRunners.length === 4
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : selectedRunners.length > 0
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              已選 {selectedRunners.length} / 4 人
+                            </span>
+                          )}
                         </div>
                         {selectedRunners.length > 0 && (
                           <button
@@ -323,37 +338,45 @@ export const EntriesPage: React.FC<EntriesPageProps> = ({
                         )}
                       </div>
 
-                      {/* 已選跑手清單 */}
+                      {/* 已選跑手／參加者清單 */}
                       {selectedRunners.length > 0 && (
                         <div className="mb-2.5 flex flex-wrap gap-1.5">
                           {selectedRunners.map((stu, idx) => (
                             <button
                               key={stu.id}
                               type="button"
-                              onClick={() => toggleRelayRunner(ev.code, stu)}
-                              title="點擊移除此跑手"
-                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                              onClick={() => toggleRelayRunner(ev.code, stu, isFreeRelay)}
+                              title="點擊移除"
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-white ${
+                                isFreeRelay
+                                  ? 'bg-sky-600 hover:bg-sky-700'
+                                  : 'bg-amber-500 hover:bg-amber-600'
+                              }`}
                             >
                               <span>
-                                第{idx + 1}棒：{stu.cname} ({stu.classNo})
+                                {isFreeRelay
+                                  ? `${stu.cname} (${stu.classNo}號)`
+                                  : `第${idx + 1}棒：${stu.cname} (${stu.classNo})`}
                               </span>
-                              <span className="ml-0.5 text-amber-100">×</span>
+                              <span className="ml-0.5 opacity-80">×</span>
                             </button>
                           ))}
                         </div>
                       )}
 
-                      {/* 下拉快速加入跑手 */}
+                      {/* 下拉快速加入 */}
                       <div className="flex flex-wrap items-center gap-2">
                         <select
                           value=""
                           onChange={(e) => {
                             const stu = classStudents.find((s) => s.id === e.target.value);
-                            if (stu) toggleRelayRunner(ev.code, stu);
+                            if (stu) toggleRelayRunner(ev.code, stu, isFreeRelay);
                           }}
-                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-amber-500 focus:bg-white focus:outline-none"
+                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:bg-white focus:outline-none"
                         >
-                          <option value="">＋ 從 {activeClass} 班加入接力跑手...</option>
+                          <option value="">
+                            ＋ 從 {activeClass} 班加入{isFreeRelay ? '參加學生' : '接力跑手'}...
+                          </option>
                           {classStudents
                             .filter((s) => !selectedIdSet.has(s.id))
                             .map((s) => (

@@ -213,10 +213,18 @@ export function generateHeatsForEvent(
     for (const entry of eventEntries) {
       const stu = studentMap.get(entry.studentId);
       if (!stu && !entry.teamLabel) continue;
-      // 非邀請賽之班際接力一律以「班別」作為唯一分組鍵，確保同班全部跑手合併於同一線道
+      // 班際接力：以「班別」歸併（同班 4 棒佔同一線道）
+      // 親子／邀請接力 (isInvitation)：每位報名同學（家庭）各自獨立一隊佔一條線道，不限每班人數
       const cls = stu?.className || '';
-      const teamKey = !event.isInvitation && cls ? cls : entry.teamLabel || cls || 'TEAM';
-      const displayLabel = cls ? `${cls}班代表隊` : entry.teamLabel || '代表隊';
+      const isFreeRelay = Boolean(event.isInvitation);
+      const teamKey = isFreeRelay
+        ? entry.teamLabel || (stu ? `${stu.id}` : `FREE_${byTeam.size}`)
+        : cls || entry.teamLabel || 'TEAM';
+      const displayLabel = isFreeRelay
+        ? entry.teamLabel || (stu ? `${stu.cname} (${stu.className})` : '親子隊')
+        : cls
+          ? `${cls}班代表隊`
+          : entry.teamLabel || '代表隊';
       if (!byTeam.has(teamKey)) {
         byTeam.set(teamKey, {
           teamKey,
