@@ -83,7 +83,7 @@ export interface PublicMeetPayload {
 
 export async function fetchPublicMeet(): Promise<PublicMeetPayload | null> {
   try {
-    const res = await fetch('/api/public/meet');
+    const res = await fetch('/api/public/meet', { cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json()) as PublicMeetPayload;
   } catch {
@@ -138,7 +138,7 @@ export interface CapsFolderImportSummary {
 
 export async function fetchDbMeta(): Promise<{ exists: boolean; updatedAt: string | null } | null> {
   try {
-    const res = await fetch('/api/db/meta');
+    const res = await fetch('/api/db/meta', { cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json()) as { exists: boolean; updatedAt: string | null };
   } catch {
@@ -293,7 +293,7 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
 
 export async function loadDatabase(): Promise<SportsDatabase | null> {
   try {
-    const res = await fetch('/api/db');
+    const res = await fetch('/api/db', { cache: 'no-store' });
     if (res.ok) {
       const json = (await res.json()) as { exists: boolean; data: SportsDatabase | null };
       if (json.exists && json.data) return json.data;

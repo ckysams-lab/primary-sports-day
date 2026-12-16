@@ -188,41 +188,44 @@ function TeacherApp() {
     setAuth((prev) => (prev ? { ...prev, authenticated: false } : prev));
   };
 
-  // 多機自動同步：每 4 秒檢查伺服器版本時間戳，若有其他裝置更新則安全合併（絕不覆蓋正在打字或未儲存的欄位）
+  // 智慧合併雲端最新資料庫：即使游標正停在輸入框，也即時拉入其他老師的新成績，只保護本機未確認的行！
+  const syncFromServer = useCallback(async (force = false) => {
+    if (!force && (isSavingRef.current || inFlightCountRef.current > 0)) return;
+    const meta = await fetchDbMeta();
+    if (!meta || !meta.exists || !meta.updatedAt) return;
+    if (!force && lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
+
+    const fresh = await loadDatabase();
+    if (!fresh) return;
+
+    lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
+    setDb((cur) => {
+      if (!cur) return fresh;
+      const localLaneMap = new Map(cur.laneResults.map((r) => [r.id, r]));
+      const mergedLaneResults = fresh.laneResults.map((srvRow) => {
+        const editSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
+        const ackSeq = ackedRowSeqRef.current.get(srvRow.id) || 0;
+        const hasPending = pendingRowsByEventRef.current.get(srvRow.eventCode)?.has(srvRow.id);
+        if ((editSeq > ackSeq || hasPending) && localLaneMap.has(srvRow.id)) {
+          return localLaneMap.get(srvRow.id)!;
+        }
+        return srvRow;
+      });
+      return {
+        ...fresh,
+        laneResults: mergedLaneResults,
+      };
+    });
+  }, []);
+
+  // 多機自動同步：每 3 秒檢查伺服器版本時間戳，即使游標停在輸入框也能即時看到其他老師的新成績！
   useEffect(() => {
     if (!auth || (auth.authRequired && !auth.authenticated)) return;
-    const timer = window.setInterval(async () => {
-      if (isSavingRef.current || inFlightCountRef.current > 0) return;
-      if (pendingRowsByEventRef.current.size > 0) return;
-      const pollStartedAt = Date.now();
-      // 若過去 2 秒內有本地輸入，先跳過此次輪詢避免干擾
-      if (pollStartedAt - lastLocalEditTimeRef.current < 2000) return;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
-
-      const meta = await fetchDbMeta();
-      if (!meta || !meta.exists || !meta.updatedAt) return;
-      if (lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
-
-      const fresh = await loadDatabase();
-      // 再次確認下載期間沒有新的本地編輯或正在儲存，避免過期快照覆蓋剛輸入的字
-      if (
-        !fresh ||
-        isSavingRef.current ||
-        inFlightCountRef.current > 0 ||
-        pendingRowsByEventRef.current.size > 0 ||
-        lastLocalEditTimeRef.current >= pollStartedAt
-      ) {
-        return;
-      }
-      const activeNow = document.activeElement?.tagName;
-      if (activeNow === 'INPUT' || activeNow === 'TEXTAREA') return;
-
-      lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
-      setDb(fresh);
-    }, 4000);
+    const timer = window.setInterval(() => {
+      void syncFromServer(false);
+    }, 3000);
     return () => window.clearInterval(timer);
-  }, [auth]);
+  }, [auth, syncFromServer]);
 
   const updateDb = useCallback((updater: (prev: SportsDatabase) => SportsDatabase) => {
     setDb((prev) => {
@@ -635,14 +638,25 @@ function TeacherApp() {
             <div className="mt-1.5 text-[11px] text-slate-400">
               {db.config.schoolYear} · {db.config.meetTitle}
             </div>
-            {auth.authRequired && (
+            <div className="mt-2 flex items-center justify-between gap-1.5">
               <button
-                onClick={handleLogout}
-                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                type="button"
+                onClick={() => {
+                  void syncFromServer(true).then(() => notify('已同步雲端最新資料'));
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
               >
-                <LogOut className="h-3.5 w-3.5" /> 登出系統
+                <RefreshCw className="h-3 w-3" /> 立即同步
               </button>
-            )}
+              {auth.authRequired && (
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  <LogOut className="h-3 w-3" /> 登出
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </aside>

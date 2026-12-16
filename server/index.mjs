@@ -121,6 +121,7 @@ app.get('/api/health', (_req, res) => {
 
 // 家長／觀眾公開唯讀查詢端點（免登入，嚴格過濾出生日期、密碼、學籍等私隱欄位，只回傳公開賽程、線道與成績）
 app.get('/api/public/meet', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const db = await storage.readDb();
     if (!db) {
@@ -252,6 +253,7 @@ app.get('/api/server-info', requireAuth, async (_req, res) => {
 });
 
 app.get('/api/db/meta', requireAuth, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const meta = await storage.getMeta();
     res.json(meta);
@@ -261,6 +263,7 @@ app.get('/api/db/meta', requireAuth, async (_req, res) => {
 });
 
 app.get('/api/db', requireAuth, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const db = await storage.readDb();
     if (!db) return res.json({ exists: false, data: null });
