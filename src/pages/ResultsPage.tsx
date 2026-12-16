@@ -28,6 +28,12 @@ interface ResultsPageProps {
   onChangeOperatorName: (name: string) => void;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
   onSaveEventResults: (eventCode: string, nextEventRows: LaneResult[]) => void;
+  onPatchEventRows: (
+    eventCode: string,
+    changedRows: LaneResult[],
+    allLocalEventRows: LaneResult[],
+    immediate?: boolean
+  ) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -59,6 +65,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onChangeOperatorName,
   onUpdateDb,
   onSaveEventResults,
+  onPatchEventRows,
   onNotify,
 }) => {
   const sortedProgramme = useMemo(
@@ -117,27 +124,37 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
 
   const isEventLocked = eventRows.length > 0 && eventRows.every((r) => r.locked);
 
-  const updateAndRecalculate = (rowId: string, updater: (r: LaneResult) => LaneResult) => {
+  const updateAndRecalculate = (
+    rowId: string,
+    updater: (r: LaneResult) => LaneResult,
+    immediate = false
+  ) => {
     if (!activeEvent || isEventLocked) return;
     const targetRows = eventRows.map((r) => (r.id === rowId ? updater(r) : r));
     const scored = recalculateEventResults(activeEvent, targetRows, db.config);
-    onSaveEventResults(activeEvent.code, scored);
+    const changedRow = scored.find((r) => r.id === rowId);
+    if (!changedRow) return;
+    onPatchEventRows(activeEvent.code, [changedRow], scored, immediate);
   };
 
   const handleToggleLock = () => {
     if (!activeEvent || eventRows.length === 0) return;
     const nextLocked = !isEventLocked;
     const nextRows = eventRows.map((r) => ({ ...r, locked: nextLocked }));
-    onSaveEventResults(activeEvent.code, nextRows);
+    onPatchEventRows(activeEvent.code, nextRows, nextRows, true);
     onNotify(nextLocked ? `已鎖定「${activeEvent.name}」成績，防止誤改` : `已解鎖「${activeEvent.name}」，可重新修改`);
   };
 
-  const handleRecordChange = (rowId: string, value: string) => {
-    updateAndRecalculate(rowId, (r) => ({
-      ...r,
-      record: value,
-      status: value.trim() ? 'OK' : '',
-    }));
+  const handleRecordChange = (rowId: string, value: string, immediate = false) => {
+    updateAndRecalculate(
+      rowId,
+      (r) => ({
+        ...r,
+        record: value,
+        status: value.trim() ? 'OK' : '',
+      }),
+      immediate
+    );
   };
 
   const handleRecordBlurOrEnter = (
@@ -147,12 +164,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     jumpNext: boolean
   ) => {
     if (!activeEvent) return;
-    if (rapidMode && currentVal.trim()) {
-      const formatted = smartFormatPerformance(currentVal, activeEvent.type);
-      if (formatted !== currentVal) {
-        handleRecordChange(rowId, formatted);
-      }
-    }
+    const formatted =
+      rapidMode && currentVal.trim()
+        ? smartFormatPerformance(currentVal, activeEvent.type)
+        : currentVal;
+    // 無論是否有格式化，離開輸入框或按 Enter 都立即送出儲存！
+    handleRecordChange(rowId, formatted, true);
     if (jumpNext) {
       const nextRow = eventRows[rowIndex + 1];
       if (nextRow) {
@@ -162,18 +179,27 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     }
   };
 
-  const handleAttemptChange = (rowId: string, attemptIdx: number, value: string) => {
-    updateAndRecalculate(rowId, (r) => {
-      const nextAttempts = [...(r.attempts || ['', '', ''])];
-      nextAttempts[attemptIdx] = value;
-      const best = getBestFieldAttempt(nextAttempts);
-      return {
-        ...r,
-        attempts: nextAttempts,
-        record: best || (nextAttempts.every((a) => !a.trim()) ? '' : r.record),
-        status: best ? 'OK' : r.status,
-      };
-    });
+  const handleAttemptChange = (
+    rowId: string,
+    attemptIdx: number,
+    value: string,
+    immediate = false
+  ) => {
+    updateAndRecalculate(
+      rowId,
+      (r) => {
+        const nextAttempts = [...(r.attempts || ['', '', ''])];
+        nextAttempts[attemptIdx] = value;
+        const best = getBestFieldAttempt(nextAttempts);
+        return {
+          ...r,
+          attempts: nextAttempts,
+          record: best || (nextAttempts.every((a) => !a.trim()) ? '' : r.record),
+          status: best ? 'OK' : r.status,
+        };
+      },
+      immediate
+    );
   };
 
   const handleAttemptBlurOrEnter = (
@@ -183,12 +209,9 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     rowIndex: number,
     jumpNext: boolean
   ) => {
-    if (rapidMode && currentVal.trim()) {
-      const formatted = smartFormatPerformance(currentVal, 'F');
-      if (formatted !== currentVal) {
-        handleAttemptChange(rowId, attemptIdx, formatted);
-      }
-    }
+    const formatted =
+      rapidMode && currentVal.trim() ? smartFormatPerformance(currentVal, 'F') : currentVal;
+    handleAttemptChange(rowId, attemptIdx, formatted, true);
     if (jumpNext) {
       if (attemptIdx < 2) {
         inputRefs.current[`att_${rowId}_${attemptIdx + 1}`]?.focus();
@@ -207,15 +230,19 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     const attempts = [...(row.attempts || ['', '', ''])];
     const emptyIdx = attempts.findIndex((a) => !a.trim());
     const targetIdx = emptyIdx === -1 ? 2 : emptyIdx;
-    handleAttemptChange(rowId, targetIdx, mark);
+    handleAttemptChange(rowId, targetIdx, mark, true);
   };
 
   const handleStatusToggle = (rowId: string, status: ResultStatus) => {
-    updateAndRecalculate(rowId, (r) => ({
-      ...r,
-      status: r.status === status ? '' : status,
-      record: status === 'ABS' || status === 'DQ' || status === 'DNF' ? '' : r.record,
-    }));
+    updateAndRecalculate(
+      rowId,
+      (r) => ({
+        ...r,
+        status: r.status === status ? '' : status,
+        record: status === 'ABS' || status === 'DQ' || status === 'DNF' ? '' : r.record,
+      }),
+      true
+    );
   };
 
   const handleAdvanceFinal = () => {

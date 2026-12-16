@@ -12,13 +12,18 @@ import { recalculateEventResults } from '../engine/sportsEngine.ts';
 
 interface MarshallingPageProps {
   db: SportsDatabase;
-  onSaveEventResults: (eventCode: string, nextEventRows: LaneResult[]) => void;
+  onPatchEventRows: (
+    eventCode: string,
+    changedRows: LaneResult[],
+    allLocalEventRows: LaneResult[],
+    immediate?: boolean
+  ) => void;
   onNotify: (msg: string) => void;
 }
 
 export const MarshallingPage: React.FC<MarshallingPageProps> = ({
   db,
-  onSaveEventResults,
+  onPatchEventRows,
   onNotify,
 }) => {
   const eventMap = useMemo(() => new Map(db.events.map((e) => [e.code, e])), [db.events]);
@@ -69,15 +74,17 @@ export const MarshallingPage: React.FC<MarshallingPageProps> = ({
     return { present, absent, pending, total: eventRows.length };
   }, [eventRows]);
 
-  const applyUpdate = (updater: (rows: LaneResult[]) => LaneResult[]) => {
+  const applyUpdate = (changedIds: string[], updater: (rows: LaneResult[]) => LaneResult[]) => {
     if (!activeEvent) return;
     const updated = updater(eventRows);
     const scored = recalculateEventResults(activeEvent, updated, db.config);
-    onSaveEventResults(activeEvent.code, scored);
+    const idSet = new Set(changedIds);
+    const changedRows = scored.filter((r) => idSet.has(r.id));
+    onPatchEventRows(activeEvent.code, changedRows, scored, true);
   };
 
   const markPresent = (rowId: string) => {
-    applyUpdate((rows) =>
+    applyUpdate([rowId], (rows) =>
       rows.map((r) =>
         r.id === rowId
           ? {
@@ -91,7 +98,7 @@ export const MarshallingPage: React.FC<MarshallingPageProps> = ({
   };
 
   const markAbsent = (rowId: string) => {
-    applyUpdate((rows) =>
+    applyUpdate([rowId], (rows) =>
       rows.map((r) =>
         r.id === rowId
           ? {
@@ -106,7 +113,16 @@ export const MarshallingPage: React.FC<MarshallingPageProps> = ({
   };
 
   const markRestOfHeatPresent = () => {
-    applyUpdate((rows) =>
+    const targetIds = eventRows
+      .filter(
+        (r) =>
+          r.heatNum === effectiveHeat &&
+          r.status !== 'ABS' &&
+          r.status !== 'DNS' &&
+          r.status !== 'DQ'
+      )
+      .map((r) => r.id);
+    applyUpdate(targetIds, (rows) =>
       rows.map((r) => {
         if (r.heatNum !== effectiveHeat) return r;
         if (r.status === 'ABS' || r.status === 'DNS' || r.status === 'DQ') return r;

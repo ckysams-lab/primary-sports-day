@@ -308,6 +308,36 @@ app.patch('/api/events/:eventCode/results', requireAuth, async (req, res) => {
   }
 });
 
+// 單一／多筆運動員行級別原子合併（即使 3 位老師同毫秒輸入同一個項目的不同學生也 100% 不互蓋！）
+app.patch('/api/events/:eventCode/rows', requireAuth, async (req, res) => {
+  try {
+    const eventCode = decodeURIComponent(req.params.eventCode);
+    const { rows, operatorName } = req.body || {};
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ ok: false, error: '無效的成績資料格式' });
+    }
+    const headerOp = req.headers['x-teacher-name']
+      ? decodeURIComponent(String(req.headers['x-teacher-name']))
+      : '';
+    const saved = await storage.patchEventRows(
+      eventCode,
+      rows,
+      operatorName || headerOp || '未具名老師'
+    );
+    if (!saved) {
+      return res.status(404).json({ ok: false, error: '尚未初始化資料庫' });
+    }
+    res.json({
+      ok: true,
+      updatedAt: saved.updatedAt,
+      laneResults: saved._stampedRows,
+      newLogs: saved._newLogs || [],
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // 報名系統單筆原子增刪（多位班主任同時幫不同班級報名時絕不互蓋！）
 app.patch('/api/entries/mutate', requireAuth, async (req, res) => {
   try {

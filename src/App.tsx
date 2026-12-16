@@ -27,6 +27,7 @@ import {
   loginAdmin,
   logoutAdmin,
   mutateEntriesAtomic,
+  patchEventRowsAtomic,
   saveDatabase,
   saveEventResultsAtomic,
   type AuthStatus,
@@ -107,6 +108,13 @@ function TeacherApp() {
   const isSavingRef = useRef(false);
   const pendingRetryFnRef = useRef<(() => Promise<void>) | null>(null);
 
+  // 行級別版本保護鎖：記錄每個 row.id 的本地編輯版本與最後編輯時間，杜絕舊回應或 4 秒輪詢覆蓋正在輸入的字！
+  const rowEditSeqRef = useRef<Map<string, number>>(new Map());
+  const pendingRowsByEventRef = useRef<Map<string, Map<string, LaneResult>>>(new Map());
+  const rowTimersByEventRef = useRef<Map<string, number>>(new Map());
+  const inFlightCountRef = useRef(0);
+  const lastLocalEditTimeRef = useRef(0);
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -175,21 +183,38 @@ function TeacherApp() {
     setAuth((prev) => (prev ? { ...prev, authenticated: false } : prev));
   };
 
-  // 多機自動同步：每 4 秒檢查伺服器版本時間戳，若有其他裝置更新則自動拉取最新資料
+  // 多機自動同步：每 4 秒檢查伺服器版本時間戳，若有其他裝置更新則安全合併（絕不覆蓋正在打字或未儲存的欄位）
   useEffect(() => {
     if (!auth || (auth.authRequired && !auth.authenticated)) return;
     const timer = window.setInterval(async () => {
-      if (isSavingRef.current) return;
+      if (isSavingRef.current || inFlightCountRef.current > 0) return;
+      if (pendingRowsByEventRef.current.size > 0) return;
+      const pollStartedAt = Date.now();
+      // 若過去 2 秒內有本地輸入，先跳過此次輪詢避免干擾
+      if (pollStartedAt - lastLocalEditTimeRef.current < 2000) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+
       const meta = await fetchDbMeta();
       if (!meta || !meta.exists || !meta.updatedAt) return;
       if (lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+
       const fresh = await loadDatabase();
-      if (fresh) {
-        lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
-        setDb(fresh);
+      // 再次確認下載期間沒有新的本地編輯或正在儲存，避免過期快照覆蓋剛輸入的字
+      if (
+        !fresh ||
+        isSavingRef.current ||
+        inFlightCountRef.current > 0 ||
+        pendingRowsByEventRef.current.size > 0 ||
+        lastLocalEditTimeRef.current >= pollStartedAt
+      ) {
+        return;
       }
+      const activeNow = document.activeElement?.tagName;
+      if (activeNow === 'INPUT' || activeNow === 'TEXTAREA') return;
+
+      lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
+      setDb(fresh);
     }, 4000);
     return () => window.clearInterval(timer);
   }, [auth]);
@@ -218,7 +243,126 @@ function TeacherApp() {
     });
   }, []);
 
-  // 單一項目成績防撞儲存：只更新該項目 laneResults，並附帶操作老師姓名寫入審計日誌
+  // 行級別原子儲存（專為多人同時輸入同一項目設計）：
+  // 1. 只送出有變動的單一／數筆運動員 row，不覆蓋同項目中其他老師剛改的學生
+  // 2. 記錄每行 seq 版本，若伺服器回應回來時該行已被老師繼續打字改新，絕不把輸入框覆蓋回舊字！
+  const patchEventRows = useCallback(
+    (eventCode: string, changedRows: LaneResult[], allLocalEventRows: LaneResult[], immediate = false) => {
+      const currentOp = operatorName.trim() || '未具名老師';
+      lastLocalEditTimeRef.current = Date.now();
+
+      // 遞增受影響 row 的版本號並暫存至待送隊列
+      const sentSeqs = new Map<string, number>();
+      if (!pendingRowsByEventRef.current.has(eventCode)) {
+        pendingRowsByEventRef.current.set(eventCode, new Map());
+      }
+      const evPending = pendingRowsByEventRef.current.get(eventCode)!;
+      for (const r of changedRows) {
+        const nextSeq = (rowEditSeqRef.current.get(r.id) || 0) + 1;
+        rowEditSeqRef.current.set(r.id, nextSeq);
+        sentSeqs.set(r.id, nextSeq);
+        evPending.set(r.id, r);
+      }
+
+      // 立即更新本地畫面（打字零延遲）
+      setDb((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          laneResults: [
+            ...prev.laneResults.filter((r) => r.eventCode !== eventCode),
+            ...allLocalEventRows,
+          ],
+        };
+      });
+      setSaveState('saving');
+
+      const existingTimer = rowTimersByEventRef.current.get(eventCode);
+      if (existingTimer) window.clearTimeout(existingTimer);
+
+      const flush = async () => {
+        rowTimersByEventRef.current.delete(eventCode);
+        const batchMap = pendingRowsByEventRef.current.get(eventCode);
+        if (!batchMap || batchMap.size === 0) return;
+
+        const batchRows = [...batchMap.values()];
+        const batchSeqSnapshot = new Map<string, number>();
+        for (const r of batchRows) {
+          batchSeqSnapshot.set(r.id, rowEditSeqRef.current.get(r.id) || 0);
+        }
+        // 清空待送隊列（若之後又打字會再產生新批次）
+        pendingRowsByEventRef.current.delete(eventCode);
+
+        inFlightCountRef.current += 1;
+        const doSend = async () => {
+          const res = await patchEventRowsAtomic(eventCode, batchRows, currentOp);
+          inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+          if (res.ok) {
+            if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
+            if (res.laneResults || (res.newLogs && res.newLogs.length > 0)) {
+              setDb((cur) => {
+                if (!cur) return cur;
+                let nextLaneResults = cur.laneResults;
+                if (res.laneResults) {
+                  // 安全合併：只更新「目前沒有更新本地編輯」的 row，保護正在打字的輸入框！
+                  const localById = new Map(
+                    cur.laneResults.filter((r) => r.eventCode === eventCode).map((r) => [r.id, r])
+                  );
+                  const mergedEventRows = res.laneResults.map((srvRow) => {
+                    const currentSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
+                    const snapshotSeq = batchSeqSnapshot.get(srvRow.id);
+                    const hasPendingEdit =
+                      pendingRowsByEventRef.current.get(eventCode)?.has(srvRow.id) ||
+                      (snapshotSeq !== undefined && currentSeq > snapshotSeq);
+                    if (hasPendingEdit && localById.has(srvRow.id)) {
+                      return localById.get(srvRow.id)!;
+                    }
+                    return srvRow;
+                  });
+                  nextLaneResults = [
+                    ...cur.laneResults.filter((r) => r.eventCode !== eventCode),
+                    ...mergedEventRows,
+                  ];
+                }
+                return {
+                  ...cur,
+                  laneResults: nextLaneResults,
+                  auditLogs:
+                    res.newLogs && res.newLogs.length > 0
+                      ? [...res.newLogs, ...(cur.auditLogs || [])].slice(0, 1000)
+                      : cur.auditLogs,
+                };
+              });
+            }
+            pendingRetryFnRef.current = null;
+            if (inFlightCountRef.current === 0 && pendingRowsByEventRef.current.size === 0) {
+              setSaveState('saved');
+            }
+          } else {
+            pendingRetryFnRef.current = async () => {
+              inFlightCountRef.current += 1;
+              await doSend();
+            };
+            setSaveState('error');
+          }
+        };
+        await doSend();
+      };
+
+      if (immediate) {
+        void flush();
+      } else {
+        const t = window.setTimeout(() => {
+          void flush();
+        }, 550);
+        rowTimersByEventRef.current.set(eventCode, t);
+      }
+    },
+    [operatorName]
+  );
+
+  // 單一項目整組替換（用於晉級決賽等產生全新名單之操作）
   const saveSingleEventResults = useCallback(
     (eventCode: string, nextEventRows: LaneResult[]) => {
       const currentOp = operatorName.trim() || '未具名老師';
@@ -547,7 +691,7 @@ function TeacherApp() {
           {page === 'marshalling' && (
             <MarshallingPage
               db={db}
-              onSaveEventResults={saveSingleEventResults}
+              onPatchEventRows={patchEventRows}
               onNotify={notify}
             />
           )}
@@ -558,6 +702,7 @@ function TeacherApp() {
               onChangeOperatorName={updateOperatorName}
               onUpdateDb={updateDb}
               onSaveEventResults={saveSingleEventResults}
+              onPatchEventRows={patchEventRows}
               onNotify={notify}
             />
           )}

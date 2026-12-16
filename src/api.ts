@@ -170,6 +170,37 @@ async function fetchWithRetry(
   throw lastErr;
 }
 
+export async function patchEventRowsAtomic(
+  eventCode: string,
+  rows: LaneResult[],
+  operatorName?: string
+): Promise<{
+  ok: boolean;
+  updatedAt?: string;
+  laneResults?: LaneResult[];
+  newLogs?: AuditLogEntry[];
+}> {
+  try {
+    const res = await fetchWithRetry(`/api/events/${encodeURIComponent(eventCode)}/rows`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(operatorName ? { 'X-Teacher-Name': encodeURIComponent(operatorName) } : {}),
+      },
+      body: JSON.stringify({ rows, operatorName }),
+    });
+    if (!res.ok) return { ok: false };
+    return (await res.json()) as {
+      ok: boolean;
+      updatedAt?: string;
+      laneResults?: LaneResult[];
+      newLogs?: AuditLogEntry[];
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function saveEventResultsAtomic(
   eventCode: string,
   laneResults: LaneResult[],
