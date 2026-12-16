@@ -108,10 +108,15 @@ function TeacherApp() {
   const isSavingRef = useRef(false);
   const pendingRetryFnRef = useRef<(() => Promise<void>) | null>(null);
 
-  // 行級別版本保護鎖：記錄每個 row.id 的本地編輯版本與最後編輯時間，杜絕舊回應或 4 秒輪詢覆蓋正在輸入的字！
+  // 行級別版本保護鎖：
+  // - rowEditSeqRef：本地已編輯最新版本號
+  // - ackedRowSeqRef：已獲伺服器確認之最新版本號（只要 editSeq > ackedSeq，任何舊回應絕不覆蓋該行！）
+  // - sendQueueRef：前端序列化排隊送出，避免連打時後發先至
   const rowEditSeqRef = useRef<Map<string, number>>(new Map());
+  const ackedRowSeqRef = useRef<Map<string, number>>(new Map());
   const pendingRowsByEventRef = useRef<Map<string, Map<string, LaneResult>>>(new Map());
   const rowTimersByEventRef = useRef<Map<string, number>>(new Map());
+  const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
   const inFlightCountRef = useRef(0);
   const lastLocalEditTimeRef = useRef(0);
 
@@ -300,22 +305,28 @@ function TeacherApp() {
           inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
           if (res.ok) {
             if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
+            // 標記本批次所有 row 的已確認版本號
+            for (const [rid, seq] of batchSeqSnapshot.entries()) {
+              const prevAck = ackedRowSeqRef.current.get(rid) || 0;
+              if (seq > prevAck) ackedRowSeqRef.current.set(rid, seq);
+            }
             if (res.laneResults || (res.newLogs && res.newLogs.length > 0)) {
               setDb((cur) => {
                 if (!cur) return cur;
                 let nextLaneResults = cur.laneResults;
                 if (res.laneResults) {
-                  // 安全合併：只更新「目前沒有更新本地編輯」的 row，保護正在打字的輸入框！
+                  // 嚴格合併：只要任一 row 仍有「尚未被伺服器確認的本地編輯」(editSeq > ackedSeq)，
+                  // 就絕對保留本地值，絕不會出現「短暫消失再出現」！
                   const localById = new Map(
                     cur.laneResults.filter((r) => r.eventCode === eventCode).map((r) => [r.id, r])
                   );
                   const mergedEventRows = res.laneResults.map((srvRow) => {
-                    const currentSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
-                    const snapshotSeq = batchSeqSnapshot.get(srvRow.id);
-                    const hasPendingEdit =
-                      pendingRowsByEventRef.current.get(eventCode)?.has(srvRow.id) ||
-                      (snapshotSeq !== undefined && currentSeq > snapshotSeq);
-                    if (hasPendingEdit && localById.has(srvRow.id)) {
+                    const editSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
+                    const ackSeq = ackedRowSeqRef.current.get(srvRow.id) || 0;
+                    const isUnacked =
+                      editSeq > ackSeq ||
+                      pendingRowsByEventRef.current.get(eventCode)?.has(srvRow.id);
+                    if (isUnacked && localById.has(srvRow.id)) {
                       return localById.get(srvRow.id)!;
                     }
                     return srvRow;
@@ -347,7 +358,9 @@ function TeacherApp() {
             setSaveState('error');
           }
         };
-        await doSend();
+        // 依序排隊送出，確保連打多筆時嚴格按順序寫入與確認
+        sendQueueRef.current = sendQueueRef.current.then(doSend, doSend);
+        await sendQueueRef.current;
       };
 
       if (immediate) {
