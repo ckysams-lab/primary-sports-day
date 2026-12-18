@@ -8,6 +8,26 @@ import type {
   SportsDatabase,
   Student,
 } from './types.ts';
+import { isFirebaseEnabled } from './firebase/config.ts';
+import {
+  createFirebaseBackup,
+  listFirebaseBackups,
+  loadPrivateDatabaseOnce,
+  restoreFirebaseBackup,
+  writeFullDatabaseFirebase,
+} from './firebase/rtdb.ts';
+import {
+  mapRowsToCapsEntries,
+  mapRowsToEvents,
+  mapRowsToHouses,
+  mapRowsToLaneConfig,
+  mapRowsToLaneResults,
+  mapRowsToProgramme,
+  mapRowsToStudents,
+  parseCsvBytes,
+  parseDbfBytes,
+  parseSystemMemBytes,
+} from './utils/dbfParser.ts';
 
 const LOCAL_KEY = 'primary_sports_day_db_v1';
 
@@ -15,7 +35,7 @@ export interface ServerInfo {
   port: number;
   lanIps: string[];
   hasSavedDb: boolean;
-  storageMode?: 'postgres' | 'file';
+  storageMode?: 'firebase' | 'postgres' | 'file';
   authRequired?: boolean;
   backups: string[];
 }
@@ -23,7 +43,7 @@ export interface ServerInfo {
 export interface AuthStatus {
   authRequired: boolean;
   authenticated: boolean;
-  storageMode?: 'postgres' | 'file';
+  storageMode?: 'firebase' | 'postgres' | 'file';
   schoolName?: string;
   meetTitle?: string;
 }
@@ -252,36 +272,148 @@ export async function mutateEntriesAtomic(ops: {
 export async function importCapsFolderFiles(
   files: FileList | File[]
 ): Promise<{ ok: boolean; summary?: CapsFolderImportSummary; error?: string }> {
-  const fd = new FormData();
-  const coreNames = new Set([
-    'SYSTEM.MEM',
-    'SYSCODES.DBF',
-    'SYSLANE.DBF',
-    'SYSHOUSE.DBF',
-    'STUDENT.DBF',
-    'ENTRY.DBF',
-    'PRGMHEAT.DBF',
-    'LANEHEAT.DBF',
-    'LANEFNL.DBF',
-  ]);
-  const list = Array.from(files);
-  // 只上傳 CAPS 核心資料檔（過濾掉 EXE/DLL/FRX 等數百個無關檔案，速度秒完成！）
-  const filtered = list.filter((f) => {
-    const name = f.name.toUpperCase();
-    // 排除子資料夾（如 REPORTS_BACKUP）中的重複檔案
-    const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-    const depth = rel.split('/').length;
-    return coreNames.has(name) && depth <= 2;
-  });
-  const toSend = filtered.length > 0 ? filtered : list.slice(0, 30);
-  for (const f of toSend) {
-    fd.append('files', f, f.name);
+  try {
+    const list = Array.from(files);
+    if (!list.length) {
+      return { ok: false, error: '未收到任何檔案，請選擇舊 CAPS 資料夾' };
+    }
+
+    const byBaseName = new Map<string, File>();
+    for (const f of list) {
+      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+      const depth = rel.split('/').length;
+      if (depth > 2) continue;
+      const base = f.name.toUpperCase();
+      if (!byBaseName.has(base)) byBaseName.set(base, f);
+    }
+    // 若使用者選的是單層或多選檔案而非整個資料夾，保底補錄所有檔案
+    if (byBaseName.size === 0) {
+      for (const f of list) {
+        const base = f.name.toUpperCase();
+        if (!byBaseName.has(base)) byBaseName.set(base, f);
+      }
+    }
+
+    const summary: CapsFolderImportSummary = {
+      schoolName: '',
+      meetTitle: '',
+      students: [],
+      events: [],
+      entries: [],
+      programme: [],
+      laneResults: [],
+      houses: [],
+      laneOrder: [],
+      positionScores: [],
+      detectedFiles: [],
+    };
+
+    const memFile = byBaseName.get('SYSTEM.MEM');
+    if (memFile) {
+      const mem = parseSystemMemBytes(await memFile.arrayBuffer());
+      summary.schoolName = mem.schoolName;
+      summary.meetTitle = mem.meetTitle;
+      summary.detectedFiles.push('SYSTEM.MEM');
+    }
+
+    const sysCodesFile = byBaseName.get('SYSCODES.DBF');
+    if (sysCodesFile) {
+      summary.events = mapRowsToEvents(parseDbfBytes(await sysCodesFile.arrayBuffer(), 'big5').rows);
+      summary.detectedFiles.push('SYSCODES.DBF');
+    }
+
+    const sysLaneFile = byBaseName.get('SYSLANE.DBF');
+    if (sysLaneFile) {
+      const lc = mapRowsToLaneConfig(parseDbfBytes(await sysLaneFile.arrayBuffer(), 'big5').rows);
+      summary.laneOrder = lc.laneOrder;
+      summary.positionScores = lc.positionScores;
+      summary.detectedFiles.push('SYSLANE.DBF');
+    }
+
+    const sysHouseFile = byBaseName.get('SYSHOUSE.DBF');
+    if (sysHouseFile) {
+      summary.houses = mapRowsToHouses(parseDbfBytes(await sysHouseFile.arrayBuffer(), 'big5').rows);
+      summary.detectedFiles.push('SYSHOUSE.DBF');
+    }
+
+    const studentFile = byBaseName.get('STUDENT.DBF');
+    if (studentFile) {
+      summary.students = mapRowsToStudents(parseDbfBytes(await studentFile.arrayBuffer(), 'big5').rows);
+      summary.detectedFiles.push('STUDENT.DBF');
+    }
+
+    const entryFile = byBaseName.get('ENTRY.DBF');
+    if (entryFile && summary.students.length > 0) {
+      const { rows } = parseDbfBytes(await entryFile.arrayBuffer(), 'big5');
+      summary.entries = mapRowsToCapsEntries(rows, summary.students);
+      summary.detectedFiles.push('entry.DBF');
+    }
+
+    const prgmFile = byBaseName.get('PRGMHEAT.DBF');
+    if (prgmFile) {
+      summary.programme = mapRowsToProgramme(parseDbfBytes(await prgmFile.arrayBuffer(), 'big5').rows);
+      summary.detectedFiles.push('prgmheat.DBF');
+    }
+
+    const laneHeatFile = byBaseName.get('LANEHEAT.DBF');
+    const laneFnlFile = byBaseName.get('LANEFNL.DBF');
+    const combinedLaneRows: Record<string, unknown>[] = [];
+    if (laneHeatFile) {
+      combinedLaneRows.push(...parseDbfBytes(await laneHeatFile.arrayBuffer(), 'big5').rows);
+      summary.detectedFiles.push('LANEHEAT.DBF');
+    }
+    if (laneFnlFile) {
+      const fnlRows = parseDbfBytes(await laneFnlFile.arrayBuffer(), 'big5').rows;
+      if (fnlRows.length > 0) {
+        combinedLaneRows.push(...fnlRows);
+        summary.detectedFiles.push('LANEFNL.DBF');
+      }
+    }
+    if (combinedLaneRows.length > 0) {
+      summary.laneResults = mapRowsToLaneResults(
+        combinedLaneRows,
+        summary.events,
+        summary.students,
+        summary.laneOrder.length >= 4 ? summary.laneOrder : [3, 4, 5, 6, 7, 2, 1, 8]
+      );
+    }
+
+    if (summary.detectedFiles.length === 0) {
+      return {
+        ok: false,
+        error: '資料夾內未找到任何 CAPS 核心檔案（如 STUDENT.DBF、SYSCODES.DBF、entry.DBF）',
+      };
+    }
+
+    return { ok: true, summary };
+  } catch (err) {
+    return { ok: false, error: `解析 CAPS 資料夾失敗：${(err as Error)?.message || String(err)}` };
   }
-  const res = await fetch('/api/import/caps-folder', { method: 'POST', body: fd });
-  return (await res.json()) as { ok: boolean; summary?: CapsFolderImportSummary; error?: string };
 }
 
 export async function fetchServerInfo(): Promise<ServerInfo | null> {
+  if (isFirebaseEnabled()) {
+    try {
+      const backups = await listFirebaseBackups();
+      return {
+        port: 0,
+        lanIps: [],
+        hasSavedDb: true,
+        storageMode: 'firebase',
+        authRequired: true,
+        backups,
+      };
+    } catch {
+      return {
+        port: 0,
+        lanIps: [],
+        hasSavedDb: false,
+        storageMode: 'firebase',
+        authRequired: true,
+        backups: [],
+      };
+    }
+  }
   try {
     const res = await fetch('/api/server-info');
     if (!res.ok) return null;
@@ -292,6 +424,19 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
 }
 
 export async function loadDatabase(): Promise<SportsDatabase | null> {
+  if (isFirebaseEnabled()) {
+    try {
+      return await loadPrivateDatabaseOnce();
+    } catch {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as SportsDatabase;
+      } catch {
+        return null;
+      }
+    }
+  }
   try {
     const res = await fetch('/api/db', { cache: 'no-store' });
     if (res.ok) {
@@ -311,8 +456,19 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
   }
 }
 
-export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; viaServer: boolean }> {
+export async function saveDatabase(
+  db: SportsDatabase,
+  options?: { includeArchives?: boolean; includeAuditLogs?: boolean }
+): Promise<{ ok: boolean; viaServer: boolean }> {
   localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
+  if (isFirebaseEnabled()) {
+    try {
+      await writeFullDatabaseFirebase(db, options);
+      return { ok: true, viaServer: true };
+    } catch {
+      return { ok: false, viaServer: false };
+    }
+  }
   try {
     const res = await fetchWithRetry('/api/db', {
       method: 'PUT',
@@ -326,6 +482,16 @@ export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; v
 }
 
 export async function createServerBackup(): Promise<{ ok: boolean; filename?: string; error?: string }> {
+  if (isFirebaseEnabled()) {
+    try {
+      const db = await loadPrivateDatabaseOnce();
+      if (!db) return { ok: false, error: '尚未有已儲存的資料庫' };
+      const filename = await createFirebaseBackup(db);
+      return { ok: true, filename };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || '建立 Firebase 備份失敗' };
+    }
+  }
   const res = await fetch('/api/backup', { method: 'POST' });
   return (await res.json()) as { ok: boolean; filename?: string; error?: string };
 }
@@ -333,6 +499,15 @@ export async function createServerBackup(): Promise<{ ok: boolean; filename?: st
 export async function restoreServerBackup(
   filename: string
 ): Promise<{ ok: boolean; data?: SportsDatabase; error?: string }> {
+  if (isFirebaseEnabled()) {
+    try {
+      const data = await restoreFirebaseBackup(filename);
+      if (!data) return { ok: false, error: '找不到指定的 Firebase 備份' };
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || '還原 Firebase 備份失敗' };
+    }
+  }
   const res = await fetch(`/api/backup/restore/${encodeURIComponent(filename)}`, { method: 'POST' });
   return (await res.json()) as { ok: boolean; data?: SportsDatabase; error?: string };
 }
@@ -340,19 +515,27 @@ export async function restoreServerBackup(
 export async function importStudentsFile(
   file: File
 ): Promise<{ ok: boolean; count?: number; students?: Student[]; error?: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/import/students', { method: 'POST', body: fd });
-  return (await res.json()) as { ok: boolean; count?: number; students?: Student[]; error?: string };
+  try {
+    const ext = file.name.toLowerCase().endsWith('.dbf') ? '.dbf' : '.csv';
+    const buf = await file.arrayBuffer();
+    const rows = ext === '.dbf' ? parseDbfBytes(buf, 'big5').rows : parseCsvBytes(buf).rows;
+    const students = mapRowsToStudents(rows);
+    return { ok: true, count: students.length, students };
+  } catch (err) {
+    return { ok: false, error: `解析失敗：${(err as Error)?.message || String(err)}` };
+  }
 }
 
 export async function importEventsFile(
   file: File
 ): Promise<{ ok: boolean; count?: number; events?: SportEvent[]; error?: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/import/events', { method: 'POST', body: fd });
-  return (await res.json()) as { ok: boolean; count?: number; events?: SportEvent[]; error?: string };
+  try {
+    const { rows } = parseDbfBytes(await file.arrayBuffer(), 'big5');
+    const events = mapRowsToEvents(rows);
+    return { ok: true, count: events.length, events };
+  } catch (err) {
+    return { ok: false, error: `解析失敗：${(err as Error)?.message || String(err)}` };
+  }
 }
 
 export async function importEntriesFile(
@@ -363,29 +546,42 @@ export async function importEntriesFile(
   rawEntries?: Array<{ className: string; classNo: number; eventCode: string }>;
   error?: string;
 }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/import/entries', { method: 'POST', body: fd });
-  return (await res.json()) as {
-    ok: boolean;
-    count?: number;
-    rawEntries?: Array<{ className: string; classNo: number; eventCode: string }>;
-    error?: string;
-  };
+  try {
+    const { rows } = parseDbfBytes(await file.arrayBuffer(), 'big5');
+    const parsed: Array<{ className: string; classNo: number; eventCode: string }> = [];
+    for (const r of rows) {
+      const className = String(r.CLASS || '').trim().toUpperCase();
+      const classNo = Number(r.NO);
+      if (!className || !classNo) continue;
+      for (let i = 1; i <= 8; i++) {
+        const code = String(r[`ENTRY_${i}`] || '').trim();
+        if (code) parsed.push({ className, classNo, eventCode: code });
+      }
+    }
+    return { ok: true, count: parsed.length, rawEntries: parsed };
+  } catch (err) {
+    return { ok: false, error: `解析失敗：${(err as Error)?.message || String(err)}` };
+  }
 }
 
 export async function importLanesFile(
   file: File
 ): Promise<{ ok: boolean; count?: number; laneResults?: LaneResult[]; error?: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/import/lanes', { method: 'POST', body: fd });
-  return (await res.json()) as {
-    ok: boolean;
-    count?: number;
-    laneResults?: LaneResult[];
-    error?: string;
-  };
+  try {
+    const { rows } = parseDbfBytes(await file.arrayBuffer(), 'big5');
+    const db = await loadDatabase();
+    const laneResults = mapRowsToLaneResults(
+      rows,
+      db?.events || [],
+      db?.students || [],
+      db?.config?.laneOrder && db.config.laneOrder.length >= 4
+        ? db.config.laneOrder
+        : [3, 4, 5, 6, 7, 2, 1, 8]
+    );
+    return { ok: true, count: laneResults.length, laneResults };
+  } catch (err) {
+    return { ok: false, error: `解析線道檔失敗：${(err as Error)?.message || String(err)}` };
+  }
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
